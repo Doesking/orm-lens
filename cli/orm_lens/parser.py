@@ -57,6 +57,9 @@ TREE_FIELD_ALIASES: dict[str, str] = {
     "TreeManyToManyField": "ManyToManyField",
     # django-sortedm2m: a ManyToManyField with an ordered through table.
     "SortedManyToManyField": "ManyToManyField",
+    # django-modelcluster (Wagtail): subclasses of ForeignKey / ManyToManyField.
+    "ParentalKey": "ForeignKey",
+    "ParentalManyToManyField": "ManyToManyField",
     # django-annoying: a OneToOneField that creates the related row on first
     # access. Baserow ships its own field of the same name.
     "AutoOneToOneField": "OneToOneField",
@@ -122,6 +125,7 @@ BARE_FIELD_TYPES = "|".join(
         # has to be known here.
         "I18nCharField", "I18nTextField",  # django-i18nfield
         "SortedManyToManyField",  # django-sortedm2m
+        "ParentalKey", "ParentalManyToManyField",  # django-modelcluster (Wagtail)
         "AutoOneToOneField",  # django-annoying
         "PhoneNumberField",  # django-phonenumber-field
         "CountryField",  # django-countries
@@ -527,6 +531,62 @@ def _extract_on_delete(args_block: str, positional: bool = True) -> str | None:
     if name:
         return name.rsplit(".", 1)[-1]
     return None
+
+
+def _has_on_delete_arg(args_block: str, positional: bool = True) -> bool:
+    """True when the call passes ``on_delete``, by keyword or in slot 1.
+
+    Presence is separate from readability: ``on_delete=policies["x"]`` is
+    present even though :func:`_extract_on_delete` cannot name it.
+    """
+    posargs, kwargs = _parse_call_args(args_block)
+    if posargs is None or kwargs is None:
+        if re.search(r"\bon_delete\s*=", args_block):
+            return True
+        return positional and _count_positional_args(args_block) >= 2
+    return "on_delete" in kwargs or (positional and len(posargs) >= 2)
+
+
+def _count_positional_args(args_block: str) -> int:
+    """Top-level positional arguments in raw call text (regex-path helper).
+
+    Comments are dropped; quoted text is kept so its commas and ``#`` do not
+    split or truncate an argument.
+    """
+    depth, quote = 0, ""
+    parts: list[str] = [""]
+    k = 0
+    while k < len(args_block):
+        ch = args_block[k]
+        step = 1
+        if quote:
+            if ch == "\\":
+                step = 2
+            elif args_block.startswith(quote, k):
+                step = len(quote)
+                quote = ""
+        elif ch in "'\"":
+            quote = ch * 3 if args_block.startswith(ch * 3, k) else ch
+            step = len(quote)
+        elif ch == "#":
+            eol = args_block.find("\n", k)
+            k = len(args_block) if eol == -1 else eol
+            continue
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append("")
+            k += 1
+            continue
+        parts[-1] += args_block[k : k + step]
+        k += step
+    return sum(
+        1
+        for part in parts
+        if part.strip() and not re.match(r"\s*(?:\*|\w+\s*=(?!=))", part)
+    )
 
 
 def _extract_related_name(args_block: str) -> str | None:
@@ -1155,8 +1215,14 @@ def _collect_defs(
                         if ftype == "TaggableManager"
                         else _extract_related(inner)
                     )
+                    positional_od = relation_kind != "ManyToManyField"
                     parsed_field.on_delete = _extract_on_delete(
-                        inner, positional=relation_kind != "ManyToManyField"
+                        inner, positional=positional_od
+                    ) or (
+                        "CASCADE"
+                        if ftype == "ParentalKey"
+                        and not _has_on_delete_arg(inner, positional_od)
+                        else None
                     )
                     parsed_field.related_name = _extract_related_name(inner)
                     if relation_kind == "ManyToManyField":

@@ -51,6 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   django-autoslug / django-extensions were skipped, so `drift` reported their
   columns as extra. Both parsers now know the three names. Fixes #459.
 
+- **parser: Wagtail's `ParentalKey` and `ParentalManyToManyField` are relations.**
+  Both come from django-modelcluster and subclass `ForeignKey` and
+  `ManyToManyField`, but the parser skipped them, so they were missing from the
+  model data and `cascade`, and `drift` reported them as extra fields. They are
+  now reported as the Django field they subclass, in both parsers. A
+  `ParentalKey` without `on_delete` defaults to `CASCADE`, as django-modelcluster
+  does. The Wagtail golden snapshot gains the one `ParentalKey` it was missing.
+  Fixes #458.
+
 ## [py-1.18.7] - 2026-11-30
 
 > N+1s on inherited relations, and the child rows a delete takes along.
