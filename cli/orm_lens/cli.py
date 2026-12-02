@@ -54,6 +54,7 @@ from .models import (
     cascade_preview,
     find_model,
     find_user_model,
+    is_schema_model,
     related_model_app,
     resolve_related_tail,
 )
@@ -161,8 +162,8 @@ def _load_index(
                 )
             if include_other_orms:
                 print(
-                    "      Prisma models are read from .prisma files; none were\n"
-                    "      found either.",
+                    "      Prisma models are read from .prisma files and Drizzle\n"
+                    "      tables from drizzle-kit snapshots; none were found either.",
                     file=sys.stderr,
                 )
     return index
@@ -752,7 +753,7 @@ def _build_mermaid(index: WorkspaceIndex) -> str:
                     target = entity(app.name, model.name)
                 else:
                     tail = resolve_related_tail(f.related_model, user_model_name)
-                    target_apps = targets.get((model.orm == "prisma", tail or ""))
+                    target_apps = targets.get((is_schema_model(model), tail or ""))
                     if tail is None or not target_apps:
                         continue
                     target = entity(
@@ -796,7 +797,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command")
     p.set_defaults(func=_cmd_hello)
 
-    scan = sub.add_parser("scan", help="Scan a workspace for Django, SQLAlchemy and Prisma models")
+    scan = sub.add_parser("scan", help="Scan a workspace for Django, SQLAlchemy, Prisma and Drizzle models")
     _add_scan_flags(scan)
     scan.add_argument(
         "--format", "-f", choices=("json", "markdown", "table"), default="json"
