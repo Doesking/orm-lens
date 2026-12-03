@@ -611,3 +611,18 @@ def test_a_prisma_lock_wins_over_a_stray_snapshot(tmp_path: Path) -> None:
     (history / "migration_lock.toml").write_text('provider = "mysql"', encoding="utf-8")
     # MySQL fills the new column, so there is nothing to report.
     assert analyze_sql_migration_risks(str(tmp_path)) == []
+
+
+def test_a_snapshot_without_its_migration_is_not_a_drizzle_1_folder(tmp_path: Path) -> None:
+    out = tmp_path / "drizzle"
+    (out / "meta").mkdir(parents=True)
+    journal = {"dialect": "postgresql", "entries": [{"idx": 0, "tag": "0000_a"}, {"idx": 1, "tag": "0001_b"}]}
+    (out / "meta" / "_journal.json").write_text(json.dumps(journal), encoding="utf-8")
+    (out / "0000_a.sql").write_text('CREATE TABLE "t" ("id" int);', encoding="utf-8")
+    (out / "0001_b.sql").write_text('ALTER TABLE "t" ADD COLUMN "h" text NOT NULL;', encoding="utf-8")
+    # Stray folders: a snapshot alone, and a migration.sql alone.
+    (out / "x").mkdir()
+    (out / "x" / "snapshot.json").write_text("{}", encoding="utf-8")
+    (out / "y").mkdir()
+    (out / "y" / "migration.sql").write_text("SELECT 1;", encoding="utf-8")
+    assert [(f.migration, f.rule) for f in analyze_sql_migration_risks(str(tmp_path))] == [("0001_b", NN)]
