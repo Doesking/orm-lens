@@ -594,3 +594,17 @@ def test_describe_keeps_a_dot_in_the_table_name(tmp_path: Path, capsys: pytest.C
     _write(tmp_path, {"drizzle/meta/_journal.json": JOURNAL, "drizzle/meta/0001_snapshot.json": snapshot})
     assert main(["describe", "auth_users", "--path", str(tmp_path)]) == 0
     assert 'pgTable("auth.users")' in capsys.readouterr().out
+
+
+def test_a_non_ascii_column_key_has_its_own_line(tmp_path: Path) -> None:
+    raw = json.loads(_legacy(_table("menu", [_col("id", pk=True), _col("café"), _col("prix")])))
+    # drizzle-kit writes the key as is; an escaped one is valid JSON too.
+    for ascii_only in (False, True):
+        root = tmp_path / str(ascii_only)
+        snapshot = json.dumps(raw, indent=2, ensure_ascii=ascii_only)
+        _write(root, {"drizzle/meta/_journal.json": JOURNAL, "drizzle/meta/0001_snapshot.json": snapshot})
+        lines = snapshot.splitlines()
+        fields = _fields(_models(root)["menu"])
+        for name in ("café", "prix"):
+            line = lines[fields[name].line_number].strip()
+            assert line.endswith(": {") and line != '"columns": {', (ascii_only, name, line)

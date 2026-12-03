@@ -599,3 +599,15 @@ def test_a_linked_migration_folder_outside_the_workspace_is_not_read(tmp_path: P
     except OSError:
         pytest.skip("symlinks are not available here")
     assert analyze_sql_migration_risks(str(root)) == []
+
+
+def test_a_prisma_lock_wins_over_a_stray_snapshot(tmp_path: Path) -> None:
+    history = tmp_path / "db" / "history"
+    for i, body in enumerate(['CREATE TABLE "t" ("id" int);', 'ALTER TABLE "t" ADD COLUMN "h" text NOT NULL;']):
+        step = history / f"2025010100000{i}_step{i}"
+        step.mkdir(parents=True)
+        (step / "migration.sql").write_text(body, encoding="utf-8")
+    (history / "20250101000001_step1" / "snapshot.json").write_text("{}", encoding="utf-8")
+    (history / "migration_lock.toml").write_text('provider = "mysql"', encoding="utf-8")
+    # MySQL fills the new column, so there is nothing to report.
+    assert analyze_sql_migration_risks(str(tmp_path)) == []

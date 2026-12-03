@@ -366,7 +366,10 @@ def _iter_histories(root: Path) -> list[_History]:
             if drizzle is not None:
                 histories.append(drizzle)
             continue
-        if any((directory / d / "snapshot.json").is_file() for d in dirnames):
+        # Prisma's lock file names its history outright, snapshot or not.
+        if "migration_lock.toml" not in filenames and any(
+            (directory / d / "snapshot.json").is_file() for d in dirnames
+        ):
             drizzle = _drizzle_folder_history(directory, dirnames, root)
             if drizzle is not None:
                 histories.append(drizzle)

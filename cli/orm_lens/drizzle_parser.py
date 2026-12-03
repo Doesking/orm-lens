@@ -200,8 +200,12 @@ def _offsets(text: str, start: int, end: int, keys: Iterable[str]) -> dict[str, 
     out: dict[str, int] = {}
     position = start
     for key in keys:
-        token = json.dumps(key) + ":"
-        found = text.find(token, position, end)
+        # drizzle-kit writes "café" as is; an escaped "café" is valid too.
+        found, token = -1, ""
+        for candidate in dict.fromkeys((json.dumps(key, ensure_ascii=False) + ":", json.dumps(key) + ":")):
+            at = text.find(candidate, position, end)
+            if at >= 0 and (found < 0 or at < found):
+                found, token = at, candidate
         out[key] = found if found >= 0 else position
         if found >= 0:
             position = _value_end(text, found + len(token))
