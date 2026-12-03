@@ -10,7 +10,7 @@ The rules are the Alembic rules (:mod:`.alembic_risk`) spelled in SQL, with
 the same severities: only an operation that fails for certain on a table with
 rows is critical, everything else is a warning. Where engines differ the
 dialect decides: the migration tool records it (``migration_lock.toml``, the
-Drizzle journal), a directory below the scanned root names it
+Drizzle journal or snapshot), a directory below the scanned root names it
 (``migrations/mysql``), or the SQL shows it (backquotes and ``ENGINE=`` are
 MySQL, ``AUTOINCREMENT`` is SQLite); PostgreSQL is assumed otherwise.
 
@@ -188,6 +188,37 @@ def _drizzle_history(meta_dir: Path, root: Path) -> _History | None:
     return _History("drizzle", named or _dialect_from_sql(migrations), False, migrations, named is not None)
 
 
+def _drizzle_folder_history(directory: Path, dirnames: list[str], root: Path) -> _History | None:
+    """drizzle-kit 1.x keeps one folder per migration, ``<out>/<timestamp>_<name>/``
+    with ``migration.sql`` beside its ``snapshot.json``. Folder names sort in the
+    order the migrations were made, and the newest snapshot names the dialect."""
+    migrations = []
+    snapshot = None
+    for sub in sorted(dirnames):
+        sql = directory / sub / "migration.sql"
+        if not sql.is_file():
+            continue
+        text = _read(sql)
+        if text is None:
+            continue
+        migrations.append(_Migration(sub, sql, text))
+        if (directory / sub / "snapshot.json").is_file():
+            snapshot = directory / sub / "snapshot.json"
+    if not migrations:
+        return None
+    raw_dialect = ""
+    raw = _read(snapshot) if snapshot is not None else None
+    if raw is not None:
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            raw_dialect = str(data.get("dialect") or "").lower()
+    named = _DIALECTS.get(raw_dialect) or _dialect_from_path(directory, root)
+    return _History("drizzle", named or _dialect_from_sql(migrations), False, migrations, named is not None)
+
+
 def _section(text: str, up: re.Pattern[str], down: re.Pattern[str]) -> str:
     """The up part of a goose or dbmate file; lines before it are blanked so
     line numbers still match the file."""
@@ -321,6 +352,16 @@ def _iter_histories(root: Path) -> list[_History]:
             if drizzle is not None:
                 histories.append(drizzle)
             continue
+        if any((directory / d / "snapshot.json").is_file() for d in dirnames):
+            drizzle = _drizzle_folder_history(directory, dirnames, root)
+            if drizzle is not None:
+                histories.append(drizzle)
+                # Its migration folders are read already; drizzle-kit 1.x
+                # replaces the 0.x journal, so an old one left beside is skipped.
+                dirnames[:] = [
+                    d for d in dirnames if d != "meta" and not (directory / d / "migration.sql").is_file()
+                ]
+                continue
         if "migration_lock.toml" in filenames or (
             directory.name == "migrations"
             and any((directory / d / "migration.sql").is_file() for d in dirnames)
@@ -371,7 +412,11 @@ def has_sql_migrations(root: Path, max_depth: int = 4) -> bool:
             d for d in dirnames if not d.startswith(".") and d not in _SKIP_DIRS
         ]
         name = directory.name.lower()
-        if "migration_lock.toml" in filenames or (name == "meta" and "_journal.json" in filenames):
+        if (
+            "migration_lock.toml" in filenames
+            or (name == "meta" and "_journal.json" in filenames)
+            or ("snapshot.json" in filenames and "migration.sql" in filenames)
+        ):
             return True
         sql = [f for f in filenames if f.lower().endswith(".sql")]
         if sql and (

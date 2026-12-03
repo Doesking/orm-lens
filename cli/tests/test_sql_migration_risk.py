@@ -546,3 +546,42 @@ def test_a_nested_release_joins_the_closest_vendor_history(tmp_path: Path) -> No
     (location / "postgresql" / "releases" / "V3__drop.sql").write_text("ALTER TABLE p DROP COLUMN c;", encoding="utf-8")
     found = analyze_sql_migration_risks(str(tmp_path))
     assert [(f.rule, f.model) for f in found] == [("sql_drop_column_breaks_running_code", "p")]
+
+
+def _drizzle_v1(root: Path, dialect: str, bodies: list[str], out: str = "drizzle") -> Path:
+    for i, body in enumerate(bodies):
+        step = root / out / f"2025010100000{i}_step{i}"
+        step.mkdir(parents=True)
+        (step / "migration.sql").write_text(body, encoding="utf-8")
+        snapshot = {"version": "8", "dialect": dialect, "ddl": []}
+        (step / "snapshot.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    return root
+
+
+def test_drizzle_kit_1_folders_are_one_history_named_by_the_snapshot(tmp_path: Path) -> None:
+    from orm_lens.sql_migration_risk import has_sql_migrations
+
+    bodies = ['CREATE TABLE "users" ("id" text PRIMARY KEY);', 'ALTER TABLE "users" ADD COLUMN "handle" text NOT NULL;']
+    # The default out folder, and one named migrations that is not Prisma's.
+    for out in ("drizzle", "src/db/migrations"):
+        name = out.replace("/", "-")
+        pg = _drizzle_v1(tmp_path / f"pg-{name}", "postgresql", bodies, out)
+        assert has_sql_migrations(pg), out
+        assert [(f.migration, f.rule) for f in analyze_sql_migration_risks(str(pg))] == [
+            ("20250101000001_step1", NN)
+        ], out
+        # MySQL fills the new column, so the snapshot's dialect decides.
+        my = _drizzle_v1(tmp_path / f"my-{name}", "mysql", bodies, out)
+        assert analyze_sql_migration_risks(str(my)) == [], out
+
+
+def test_drizzle_kit_1_replaces_an_old_journal(tmp_path: Path) -> None:
+    root = _drizzle_v1(tmp_path, "postgresql", [
+        'CREATE TABLE "users" ("id" text PRIMARY KEY);',
+        'ALTER TABLE "users" ADD COLUMN "handle" text NOT NULL;',
+    ])
+    (root / "drizzle" / "meta").mkdir()
+    entries = [{"idx": 0, "tag": "0000_old"}]
+    (root / "drizzle" / "meta" / "_journal.json").write_text(json.dumps({"dialect": "postgresql", "entries": entries}), encoding="utf-8")
+    (root / "drizzle" / "0000_old.sql").write_text('ALTER TABLE "users" DROP COLUMN "id";', encoding="utf-8")
+    assert [f.rule for f in analyze_sql_migration_risks(str(root))] == [NN]
