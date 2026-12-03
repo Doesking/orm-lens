@@ -327,23 +327,30 @@ def harden_path(raw: str) -> Path | WorkspaceError:
             ),
             path=str(resolved),
         )
+    # Imported here: the SQL reader imports the Django analyzer, which this
+    # module must not load at import time.
+    from .sql_migration_risk import has_sql_migrations
+
     if not (
         _has_django_marker(resolved)
         or _has_sqlalchemy_marker(resolved)
         or has_prisma_schema(resolved)
+        or has_sql_migrations(resolved)
     ):
         return WorkspaceError(
             code="WORKSPACE_NOT_DJANGO",
             message=(
                 f"No Django project markers (manage.py, django dep in "
                 f"pyproject.toml, or models.py), SQLAlchemy markers "
-                f"(alembic.ini, sqlalchemy/sqlmodel dep) or Prisma schema "
-                f"(*.prisma) found under {resolved}."
+                f"(alembic.ini, sqlalchemy/sqlmodel dep), Prisma schema "
+                f"(*.prisma) or SQL migrations (Prisma, Drizzle, Flyway, ...) "
+                f"found under {resolved}."
             ),
             hint=(
                 "Point workspace_root at your project root — the directory "
-                "containing manage.py, alembic.ini, pyproject.toml or prisma/. "
-                "A Prisma schema is looked for at most four directories down."
+                "containing manage.py, alembic.ini, pyproject.toml, prisma/ "
+                "or the migrations. A Prisma schema and SQL migrations are "
+                "looked for at most four directories down."
             ),
             path=str(resolved),
         )

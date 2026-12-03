@@ -21,6 +21,10 @@ Prisma (preview): `scan`, `list`, `describe`, `hover` and `er` read `.prisma`
 schemas, with no Node or Prisma CLI — see
 [Prisma schemas](https://github.com/FROWNINGdev/orm-lens/blob/main/docs/rules/prisma.md).
 
+SQL migrations (preview): `migration-risk` also reads Prisma, Drizzle, Supabase,
+Flyway, golang-migrate, goose and dbmate migrations — see
+[SQL migration rules](https://github.com/FROWNINGdev/orm-lens/blob/main/docs/rules/sql-migrations.md).
+
 Listed in the official [MCP Registry](https://registry.modelcontextprotocol.io/) as `io.github.FROWNINGdev/orm-lens`.
 
 Ships with a zero-dependency parser, a JSON/Markdown/table CLI, and an optional

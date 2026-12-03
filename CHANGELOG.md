@@ -16,6 +16,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   isn't set. A Django or SQLAlchemy relation never points at a Prisma model,
   and the JSON for Django and SQLAlchemy models is unchanged. See
   [Prisma schemas](docs/rules/prisma.md).
+- **migration-risk: SQL migrations (preview).** Prisma, Drizzle, Supabase,
+  Flyway, golang-migrate (and tools with its `*.up.sql` naming), goose and
+  dbmate keep migrations as SQL; `migration-risk` and the MCP tool now read
+  them with the Alembic rules and severities: a NOT NULL column without a
+  default on a populated table is critical, locking indexes, constraints,
+  type changes, drops and renames are warnings. The dialect comes from
+  `migration_lock.toml`, the Drizzle journal or the directory name, and
+  MySQL and SQLite skip the rules that do not apply to them. Checked on 2539
+  migrations of Cal.com, Documenso, Umami, Langfuse, Trigger.dev, lobe-chat
+  and openstatus; Django and Alembic findings on the 29 regression projects
+  are unchanged. The MCP server also accepts a workspace that has SQL
+  migrations and no Python project. See `docs/rules/sql-migrations.md`.
+
+### Fixed
+
+- **SARIF help links for Alembic rules.** They pointed at anchors in
+  `docs/rules/migrations.md` that do not exist; they now open
+  `docs/rules/alembic.md`.
 
 ## [py-1.18.8] - 2026-12-01
 
