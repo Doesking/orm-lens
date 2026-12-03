@@ -202,6 +202,14 @@ def _drizzle_history(meta_dir: Path, root: Path) -> _History | None:
     return _History("drizzle", named or _dialect_from_sql(migrations), False, migrations, named is not None)
 
 
+def _drizzle_1_folder(folder: Path, root: Path) -> bool:
+    """True for a drizzle-kit 1.x migration folder inside ``root``: it holds
+    both ``migration.sql`` and ``snapshot.json``."""
+    return all(
+        (folder / name).is_file() and _inside(folder / name, root) for name in ("migration.sql", "snapshot.json")
+    )
+
+
 def _drizzle_folder_history(directory: Path, dirnames: list[str], root: Path) -> _History | None:
     """drizzle-kit 1.x keeps one folder per migration, ``<out>/<timestamp>_<name>/``
     with ``migration.sql`` beside its ``snapshot.json``. Folder names sort in the
@@ -367,10 +375,8 @@ def _iter_histories(root: Path) -> list[_History]:
                 histories.append(drizzle)
             continue
         # Prisma's lock file names its history outright, snapshot or not.
-        # A 1.x migration folder holds both files.
         if "migration_lock.toml" not in filenames and any(
-            (directory / d / "snapshot.json").is_file() and (directory / d / "migration.sql").is_file()
-            for d in dirnames
+            _drizzle_1_folder(directory / d, root) for d in dirnames
         ):
             drizzle = _drizzle_folder_history(directory, dirnames, root)
             if drizzle is not None:
