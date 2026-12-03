@@ -408,16 +408,16 @@ Tuned against Superset, Airflow, Prefect, Polar, Dispatch, Mealie, CTFd, Redash 
 
 <br/>
 
-## 🧪 Prisma, for Node and TypeScript projects (preview)
+## 🧪 Prisma and Drizzle, for Node and TypeScript projects (preview)
 
-The CLI and the MCP server also read Prisma schemas, including ones split over several files. They don't need Node, the Prisma CLI or a database.
+The CLI and the MCP server also read Prisma schemas, including ones split over several files, and the snapshots `drizzle-kit generate` writes. They don't need Node, the Prisma CLI, drizzle-kit or a database.
 
 ```bash
-uvx orm-lens scan -f table     # every model in your .prisma files
+uvx orm-lens scan -f table     # every model in your .prisma files and Drizzle snapshots
 uvx orm-lens er -f mermaid     # ER diagram, with what each relation does on delete
 ```
 
-Checked on Cal.com, Documenso, Formbricks, Dub, Langfuse, Umami, Hoppscotch and Trigger.dev: all 547 models and 862 foreign keys were found. Details: [Prisma schemas](docs/rules/prisma.md).
+Checked on Cal.com, Documenso, Formbricks, Dub, Langfuse, Umami, Hoppscotch and Trigger.dev: all 547 models and 862 foreign keys were found. Drizzle was checked on 13 projects, among them lobe-chat, openstatus, karakeep, Cap and midday: all 663 tables and 1385 foreign keys. Details: [Prisma schemas](docs/rules/prisma.md) · [Drizzle schemas](docs/rules/drizzle.md).
 
 <br/>
 

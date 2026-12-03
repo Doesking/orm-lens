@@ -5,7 +5,7 @@
 | Tool | What is read | Order |
 |---|---|---|
 | Prisma | `migrations/*/migration.sql` next to `migration_lock.toml` | folder name |
-| Drizzle | the `.sql` files listed in `meta/_journal.json` | journal `idx` |
+| Drizzle | drizzle-kit 0.x: the `.sql` files listed in `meta/_journal.json`; 1.x: `<out>/*/migration.sql` beside a `snapshot.json` | journal `idx`, or folder name |
 | Supabase | `supabase/migrations/*.sql` | file name |
 | Flyway | `V<version>__<name>.sql` under a `migration` or `migrations` directory, subdirectories included (repeatable `R__` files are skipped) | version |
 | golang-migrate, and tools with the same naming (sqlx, morph) | `*.up.sql` (`*.down.sql` is skipped) | leading number |
@@ -14,11 +14,11 @@
 
 Other `.sql` files, such as `schema.sql` or seed data, are not migrations and are not read, except in `supabase/migrations`, where every `.sql` file is a migration. Neither are `node_modules`, `vendor`, `dist`, `build`, `target` and hidden directories.
 
-The MCP server accepts a workspace with SQL migrations and no Django or SQLAlchemy project when one of these files is at most four directories down: `migration_lock.toml`, `meta/_journal.json`, a Flyway or `*.up.sql` file, `.sql` files in a `migration` or `migrations` directory, or a numbered `.sql` file with a goose (`-- +goose Up`) or dbmate (`-- migrate:up`) marker. For that marker only the first 20 numbered files of a directory are opened, and only their first 64 KiB. If yours is deeper, or its marker is further in, point `workspace_root` at the migrations directory or a directory named `migrations`.
+The MCP server accepts a workspace with SQL migrations and no Django or SQLAlchemy project when one of these files is at most four directories down: `migration_lock.toml`, `meta/_journal.json`, a `migration.sql` beside a `snapshot.json`, a Flyway or `*.up.sql` file, `.sql` files in a `migration` or `migrations` directory, or a numbered `.sql` file with a goose (`-- +goose Up`) or dbmate (`-- migrate:up`) marker. For that marker only the first 20 numbered files of a directory are opened, and only their first 64 KiB. If yours is deeper, or its marker is further in, point `workspace_root` at the migrations directory or a directory named `migrations`.
 
 ## Dialect
 
-Prisma records the database in `migration_lock.toml` and Drizzle in its journal. For the other tools the scanned root or a directory below it named `mysql`, `mariadb`, `sqlite` or `postgres` decides, as in Mattermost's `db/migrations/mysql/`; the directories a project is checked out under don't count. Otherwise the SQL decides, outside comments and strings: backquoted names, `ENGINE=`, `AUTO_INCREMENT` or `MODIFY COLUMN` mean MySQL, `AUTOINCREMENT` or `PRAGMA` mean SQLite, and the dialect with the most of its own constructs wins. A Flyway folder named for a database inside a location (`db/migration/mysql`) gives its dialect to the history it joins, or stays a history of its own when that one has another. PostgreSQL is assumed when nothing tells.
+Prisma records the database in `migration_lock.toml` and Drizzle in its journal (0.x) or the newest snapshot (1.x). For the other tools the scanned root or a directory below it named `mysql`, `mariadb`, `sqlite` or `postgres` decides, as in Mattermost's `db/migrations/mysql/`; the directories a project is checked out under don't count. Otherwise the SQL decides, outside comments and strings: backquoted names, `ENGINE=`, `AUTO_INCREMENT` or `MODIFY COLUMN` mean MySQL, `AUTOINCREMENT` or `PRAGMA` mean SQLite, and the dialect with the most of its own constructs wins. A Flyway folder named for a database inside a location (`db/migration/mysql`) gives its dialect to the history it joins, or stays a history of its own when that one has another. PostgreSQL is assumed when nothing tells.
 
 - **PostgreSQL** (also CockroachDB and SQL Server): every rule. CockroachDB builds indexes online, so the index rule is skipped there. The mitigations below are written for PostgreSQL: `CONCURRENTLY` and `NOT VALID` do not exist in SQL Server, where the counterparts are `CREATE INDEX ... WITH (ONLINE = ON)` (Enterprise edition and Azure SQL) and `ALTER TABLE ... WITH NOCHECK ADD CONSTRAINT`, checked later with `WITH CHECK CHECK CONSTRAINT`.
 - **MySQL and MariaDB:** a new NOT NULL column without a default gets the type's implicit default on existing rows, and InnoDB builds indexes online, so those two rules are skipped. `MODIFY` and `CHANGE` copy the table and are reported as type changes.
@@ -26,7 +26,7 @@ Prisma records the database in `migration_lock.toml` and Drizzle in its journal.
 
 ## Populated tables
 
-Checked against 2539 real migrations: Prisma in Cal.com, Documenso, Umami, Langfuse and Trigger.dev, Drizzle in lobe-chat (PostgreSQL) and openstatus (SQLite).
+Checked against 2539 real migrations: Prisma in Cal.com, Documenso, Umami, Langfuse and Trigger.dev, Drizzle in lobe-chat (PostgreSQL) and openstatus (SQLite). Another 425 drizzle-kit 1.x migrations: hollo, Hackers' Pub and Zipline (PostgreSQL), Zerobyte, Headplane, LNReader, holocron and a Cloudflare Workers SaaS template (SQLite).
 
 - The first migration of a history is assumed to run on an empty database, so it gets no findings. A history that starts on a database that already has rows is not covered for that first migration.
 - A table created earlier in the same migration is new, and so is a table that takes its name by renaming such a table (Prisma's SQLite redefine: `new_User` is created, filled, and renamed to `User`). Renaming an existing table does not make it new: the lock rules still apply to it. Nobody uses a new table yet, so the lock rules skip it. If rows are put into it (`INSERT`, `COPY ... FROM`, `CREATE TABLE ... AS SELECT` or `AS EXECUTE` without `WITH NO DATA`, `SELECT ... INTO`) before a NOT NULL column is added, that column is still critical.

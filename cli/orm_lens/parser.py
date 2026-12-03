@@ -32,6 +32,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from ._paths import BROAD_SKIP_DIRS, _app_dir_for, _package_dir
+from .drizzle_parser import scan_drizzle_models
 from .models import (
     ParsedApp,
     ParsedField,
@@ -2727,7 +2728,8 @@ def scan_workspace(
     read as Django models, whichever way the flag is set.
 
     ``include_other_orms`` adds the models of every other supported ORM:
-    SQLAlchemy as above, and Prisma schemas (``orm = "prisma"``).
+    SQLAlchemy as above, Prisma schemas (``orm = "prisma"``) and the tables
+    of drizzle-kit snapshots (``orm = "drizzle"``).
     """
     root_path = Path(root).resolve()
     all_defs: list[ParsedModel] = []
@@ -2787,16 +2789,17 @@ def scan_workspace(
     if include_other_orms:
         # ``app.Model`` has to name one model, so a schema never shares its
         # app name with another schema or with a Python app.
-        prisma_models, prisma_files = scan_prisma_models(
-            root_path, exclude_globs, {a.name for a in apps.values()}
-        )
-        scanned_files += prisma_files
-        for prisma_dir, model in prisma_models:
-            key = (prisma_dir, model.app_name)
-            app = apps.get(key)
-            if app is None:
-                app = apps[key] = ParsedApp(name=model.app_name, path=prisma_dir)
-            app.models.append(model)
+        for scan in (scan_prisma_models, scan_drizzle_models):
+            schema_models, schema_files = scan(
+                root_path, exclude_globs, {a.name for a in apps.values()}
+            )
+            scanned_files += schema_files
+            for schema_dir, model in schema_models:
+                key = (schema_dir, model.app_name)
+                app = apps.get(key)
+                if app is None:
+                    app = apps[key] = ParsedApp(name=model.app_name, path=schema_dir)
+                app.models.append(model)
 
     sorted_apps = sorted(apps.values(), key=lambda a: a.name)
     return WorkspaceIndex(

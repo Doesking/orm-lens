@@ -546,3 +546,103 @@ def test_a_nested_release_joins_the_closest_vendor_history(tmp_path: Path) -> No
     (location / "postgresql" / "releases" / "V3__drop.sql").write_text("ALTER TABLE p DROP COLUMN c;", encoding="utf-8")
     found = analyze_sql_migration_risks(str(tmp_path))
     assert [(f.rule, f.model) for f in found] == [("sql_drop_column_breaks_running_code", "p")]
+
+
+def _drizzle_v1(root: Path, dialect: str, bodies: list[str], out: str = "drizzle") -> Path:
+    for i, body in enumerate(bodies):
+        step = root / out / f"2025010100000{i}_step{i}"
+        step.mkdir(parents=True)
+        (step / "migration.sql").write_text(body, encoding="utf-8")
+        snapshot = {"version": "8", "dialect": dialect, "ddl": []}
+        (step / "snapshot.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    return root
+
+
+def test_drizzle_kit_1_folders_are_one_history_named_by_the_snapshot(tmp_path: Path) -> None:
+    from orm_lens.sql_migration_risk import has_sql_migrations
+
+    bodies = ['CREATE TABLE "users" ("id" text PRIMARY KEY);', 'ALTER TABLE "users" ADD COLUMN "handle" text NOT NULL;']
+    # The default out folder, and one named migrations that is not Prisma's.
+    for out in ("drizzle", "src/db/migrations"):
+        name = out.replace("/", "-")
+        pg = _drizzle_v1(tmp_path / f"pg-{name}", "postgresql", bodies, out)
+        assert has_sql_migrations(pg), out
+        assert [(f.migration, f.rule) for f in analyze_sql_migration_risks(str(pg))] == [
+            ("20250101000001_step1", NN)
+        ], out
+        # MySQL fills the new column, so the snapshot's dialect decides.
+        my = _drizzle_v1(tmp_path / f"my-{name}", "mysql", bodies, out)
+        assert analyze_sql_migration_risks(str(my)) == [], out
+
+
+def test_drizzle_kit_1_replaces_an_old_journal(tmp_path: Path) -> None:
+    root = _drizzle_v1(tmp_path, "postgresql", [
+        'CREATE TABLE "users" ("id" text PRIMARY KEY);',
+        'ALTER TABLE "users" ADD COLUMN "handle" text NOT NULL;',
+    ])
+    (root / "drizzle" / "meta").mkdir()
+    entries = [{"idx": 0, "tag": "0000_old"}]
+    (root / "drizzle" / "meta" / "_journal.json").write_text(json.dumps({"dialect": "postgresql", "entries": entries}), encoding="utf-8")
+    (root / "drizzle" / "0000_old.sql").write_text('ALTER TABLE "users" DROP COLUMN "id";', encoding="utf-8")
+    assert [f.rule for f in analyze_sql_migration_risks(str(root))] == [NN]
+
+
+def test_a_linked_migration_folder_outside_the_workspace_is_not_read(tmp_path: Path) -> None:
+    import pytest
+
+    root = _drizzle_v1(tmp_path / "app", "postgresql", ['CREATE TABLE "users" ("id" text PRIMARY KEY);'])
+    outside = _drizzle_v1(tmp_path / "outside", "postgresql", ['ALTER TABLE "users" ADD COLUMN "h" text NOT NULL;'])
+    try:
+        (root / "drizzle" / "20250101000009_linked").symlink_to(
+            outside / "drizzle" / "20250101000000_step0", target_is_directory=True
+        )
+    except OSError:
+        pytest.skip("symlinks are not available here")
+    assert analyze_sql_migration_risks(str(root)) == []
+
+
+def test_a_prisma_lock_wins_over_a_stray_snapshot(tmp_path: Path) -> None:
+    history = tmp_path / "db" / "history"
+    for i, body in enumerate(['CREATE TABLE "t" ("id" int);', 'ALTER TABLE "t" ADD COLUMN "h" text NOT NULL;']):
+        step = history / f"2025010100000{i}_step{i}"
+        step.mkdir(parents=True)
+        (step / "migration.sql").write_text(body, encoding="utf-8")
+    (history / "20250101000001_step1" / "snapshot.json").write_text("{}", encoding="utf-8")
+    (history / "migration_lock.toml").write_text('provider = "mysql"', encoding="utf-8")
+    # MySQL fills the new column, so there is nothing to report.
+    assert analyze_sql_migration_risks(str(tmp_path)) == []
+
+
+def test_a_snapshot_without_its_migration_is_not_a_drizzle_1_folder(tmp_path: Path) -> None:
+    out = tmp_path / "drizzle"
+    (out / "meta").mkdir(parents=True)
+    journal = {"dialect": "postgresql", "entries": [{"idx": 0, "tag": "0000_a"}, {"idx": 1, "tag": "0001_b"}]}
+    (out / "meta" / "_journal.json").write_text(json.dumps(journal), encoding="utf-8")
+    (out / "0000_a.sql").write_text('CREATE TABLE "t" ("id" int);', encoding="utf-8")
+    (out / "0001_b.sql").write_text('ALTER TABLE "t" ADD COLUMN "h" text NOT NULL;', encoding="utf-8")
+    # Stray folders: a snapshot alone, and a migration.sql alone.
+    (out / "x").mkdir()
+    (out / "x" / "snapshot.json").write_text("{}", encoding="utf-8")
+    (out / "y").mkdir()
+    (out / "y" / "migration.sql").write_text("SELECT 1;", encoding="utf-8")
+    assert [(f.migration, f.rule) for f in analyze_sql_migration_risks(str(tmp_path))] == [("0001_b", NN)]
+
+
+def test_a_linked_1_x_folder_does_not_hide_the_journal(tmp_path: Path) -> None:
+    import pytest
+
+    out = tmp_path / "app" / "drizzle"
+    (out / "meta").mkdir(parents=True)
+    journal = {"dialect": "postgresql", "entries": [{"idx": 0, "tag": "0000_a"}, {"idx": 1, "tag": "0001_b"}]}
+    (out / "meta" / "_journal.json").write_text(json.dumps(journal), encoding="utf-8")
+    (out / "0000_a.sql").write_text('CREATE TABLE "t" ("id" int);', encoding="utf-8")
+    (out / "0001_b.sql").write_text('ALTER TABLE "t" ADD COLUMN "h" text NOT NULL;', encoding="utf-8")
+    (out / "y").mkdir()
+    (out / "y" / "migration.sql").write_text("SELECT 1;", encoding="utf-8")
+    outside = _drizzle_v1(tmp_path / "outside", "postgresql", ['CREATE TABLE "u" ("id" int);'])
+    try:
+        (out / "x").symlink_to(outside / "drizzle" / "20250101000000_step0", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not available here")
+    # The only complete 1.x folder is outside the workspace, so the journal stays.
+    assert [(f.migration, f.rule) for f in analyze_sql_migration_risks(str(tmp_path / "app"))] == [("0001_b", NN)]

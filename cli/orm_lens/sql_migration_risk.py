@@ -10,7 +10,7 @@ The rules are the Alembic rules (:mod:`.alembic_risk`) spelled in SQL, with
 the same severities: only an operation that fails for certain on a table with
 rows is critical, everything else is a warning. Where engines differ the
 dialect decides: the migration tool records it (``migration_lock.toml``, the
-Drizzle journal), a directory below the scanned root names it
+Drizzle journal or snapshot), a directory below the scanned root names it
 (``migrations/mysql``), or the SQL shows it (backquotes and ``ENGINE=`` are
 MySQL, ``AUTOINCREMENT`` is SQLite); PostgreSQL is assumed otherwise.
 
@@ -82,9 +82,23 @@ class _History:
 
 def _read(path: Path) -> str | None:
     try:
+        # A named pipe would block the scan.
+        if not path.is_file():
+            return None
         return path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return None
+
+
+def _inside(path: Path, root: Path) -> bool:
+    """True when ``path``, links followed, is inside ``root``. ``os.walk``
+    lists a linked directory without entering it, so its files are checked
+    here before they are read."""
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _dialect_from_path(directory: Path, root: Path) -> str | None:
@@ -149,7 +163,7 @@ def _prisma_history(
     migrations = []
     for sub in sorted(dirnames):
         sql = directory / sub / "migration.sql"
-        if sql.is_file():
+        if sql.is_file() and _inside(sql, root):
             text = _read(sql)
             if text is not None:
                 migrations.append(_Migration(sub, sql, text))
@@ -185,6 +199,45 @@ def _drizzle_history(meta_dir: Path, root: Path) -> _History | None:
         return None
     raw_dialect = str(journal.get("dialect") or "").lower()
     named = _DIALECTS.get(raw_dialect) or _dialect_from_path(folder, root)
+    return _History("drizzle", named or _dialect_from_sql(migrations), False, migrations, named is not None)
+
+
+def _drizzle_1_folder(folder: Path, root: Path) -> bool:
+    """True for a drizzle-kit 1.x migration folder inside ``root``: it holds
+    both ``migration.sql`` and ``snapshot.json``."""
+    return all(
+        (folder / name).is_file() and _inside(folder / name, root) for name in ("migration.sql", "snapshot.json")
+    )
+
+
+def _drizzle_folder_history(directory: Path, dirnames: list[str], root: Path) -> _History | None:
+    """drizzle-kit 1.x keeps one folder per migration, ``<out>/<timestamp>_<name>/``
+    with ``migration.sql`` beside its ``snapshot.json``. Folder names sort in the
+    order the migrations were made, and the newest snapshot names the dialect."""
+    migrations = []
+    snapshot = None
+    for sub in sorted(dirnames):
+        sql = directory / sub / "migration.sql"
+        if not sql.is_file() or not _inside(sql, root):
+            continue
+        text = _read(sql)
+        if text is None:
+            continue
+        migrations.append(_Migration(sub, sql, text))
+        if (directory / sub / "snapshot.json").is_file() and _inside(directory / sub / "snapshot.json", root):
+            snapshot = directory / sub / "snapshot.json"
+    if not migrations:
+        return None
+    raw_dialect = ""
+    raw = _read(snapshot) if snapshot is not None else None
+    if raw is not None:
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            raw_dialect = str(data.get("dialect") or "").lower()
+    named = _DIALECTS.get(raw_dialect) or _dialect_from_path(directory, root)
     return _History("drizzle", named or _dialect_from_sql(migrations), False, migrations, named is not None)
 
 
@@ -321,6 +374,19 @@ def _iter_histories(root: Path) -> list[_History]:
             if drizzle is not None:
                 histories.append(drizzle)
             continue
+        # Prisma's lock file names its history outright, snapshot or not.
+        if "migration_lock.toml" not in filenames and any(
+            _drizzle_1_folder(directory / d, root) for d in dirnames
+        ):
+            drizzle = _drizzle_folder_history(directory, dirnames, root)
+            if drizzle is not None:
+                histories.append(drizzle)
+                # Its migration folders are read already; drizzle-kit 1.x
+                # replaces the 0.x journal, so an old one left beside is skipped.
+                dirnames[:] = [
+                    d for d in dirnames if d != "meta" and not (directory / d / "migration.sql").is_file()
+                ]
+                continue
         if "migration_lock.toml" in filenames or (
             directory.name == "migrations"
             and any((directory / d / "migration.sql").is_file() for d in dirnames)
@@ -371,7 +437,11 @@ def has_sql_migrations(root: Path, max_depth: int = 4) -> bool:
             d for d in dirnames if not d.startswith(".") and d not in _SKIP_DIRS
         ]
         name = directory.name.lower()
-        if "migration_lock.toml" in filenames or (name == "meta" and "_journal.json" in filenames):
+        if (
+            "migration_lock.toml" in filenames
+            or (name == "meta" and "_journal.json" in filenames)
+            or ("snapshot.json" in filenames and "migration.sql" in filenames)
+        ):
             return True
         sql = [f for f in filenames if f.lower().endswith(".sql")]
         if sql and (
