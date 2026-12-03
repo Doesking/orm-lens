@@ -57,6 +57,7 @@ from .models import (
     is_schema_model,
     related_model_app,
     resolve_related_tail,
+    schema_model_names,
 )
 from .parser import DEFAULT_EXCLUDES, _iter_python_files, scan_workspace
 from .query_analyzer import suggest_indexes
@@ -744,12 +745,19 @@ def _build_mermaid(index: WorkspaceIndex) -> str:
     def sanitize_label(s: str) -> str:
         return "".join(ch if (ch.isalnum() or ch in "_.- ") else "_" for ch in s)
 
+    schema_names = schema_model_names(index)
+
     for app in index.apps:
         for model in app.models:
             for f in _er_columns(model):
                 if not f.is_relation or not f.related_model:
                     continue
-                if f.related_model == "self":
+                if is_schema_model(model):
+                    # A schema's keys name a model of the same schema, literally.
+                    if f.related_model not in schema_names.get(app.name, ()):
+                        continue
+                    target = entity(app.name, f.related_model)
+                elif f.related_model == "self":
                     target = entity(app.name, model.name)
                 else:
                     tail = resolve_related_tail(f.related_model, user_model_name)

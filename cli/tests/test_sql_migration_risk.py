@@ -585,3 +585,17 @@ def test_drizzle_kit_1_replaces_an_old_journal(tmp_path: Path) -> None:
     (root / "drizzle" / "meta" / "_journal.json").write_text(json.dumps({"dialect": "postgresql", "entries": entries}), encoding="utf-8")
     (root / "drizzle" / "0000_old.sql").write_text('ALTER TABLE "users" DROP COLUMN "id";', encoding="utf-8")
     assert [f.rule for f in analyze_sql_migration_risks(str(root))] == [NN]
+
+
+def test_a_linked_migration_folder_outside_the_workspace_is_not_read(tmp_path: Path) -> None:
+    import pytest
+
+    root = _drizzle_v1(tmp_path / "app", "postgresql", ['CREATE TABLE "users" ("id" text PRIMARY KEY);'])
+    outside = _drizzle_v1(tmp_path / "outside", "postgresql", ['ALTER TABLE "users" ADD COLUMN "h" text NOT NULL;'])
+    try:
+        (root / "drizzle" / "20250101000009_linked").symlink_to(
+            outside / "drizzle" / "20250101000000_step0", target_is_directory=True
+        )
+    except OSError:
+        pytest.skip("symlinks are not available here")
+    assert analyze_sql_migration_risks(str(root)) == []

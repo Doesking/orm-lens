@@ -60,9 +60,12 @@ def _declaration(model: ParsedModel) -> str:
     if model.orm == "prisma":
         return f"model {model.name}"
     if model.orm == "drizzle":
-        table = (model.table_name or model.name).rsplit(".", 1)[-1]
+        table = model.table_name or model.name
         function = TABLE_FUNCTIONS.get(model.meta.get("dialect", ""), "table")
         schema = model.meta.get("schema")
+        # Only the schema in front is dropped: pgTable("auth.users") keeps its dot.
+        if schema and table.startswith(f"{schema}."):
+            table = table[len(schema) + 1:]
         if schema and function == "pgTable":
             return f'pgSchema("{schema}").table("{table}")'
         return f'{function}("{table}")'

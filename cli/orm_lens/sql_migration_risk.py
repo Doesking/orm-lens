@@ -82,9 +82,23 @@ class _History:
 
 def _read(path: Path) -> str | None:
     try:
+        # A named pipe would block the scan.
+        if not path.is_file():
+            return None
         return path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return None
+
+
+def _inside(path: Path, root: Path) -> bool:
+    """True when ``path``, links followed, is inside ``root``. ``os.walk``
+    lists a linked directory without entering it, so its files are checked
+    here before they are read."""
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _dialect_from_path(directory: Path, root: Path) -> str | None:
@@ -149,7 +163,7 @@ def _prisma_history(
     migrations = []
     for sub in sorted(dirnames):
         sql = directory / sub / "migration.sql"
-        if sql.is_file():
+        if sql.is_file() and _inside(sql, root):
             text = _read(sql)
             if text is not None:
                 migrations.append(_Migration(sub, sql, text))
@@ -196,13 +210,13 @@ def _drizzle_folder_history(directory: Path, dirnames: list[str], root: Path) ->
     snapshot = None
     for sub in sorted(dirnames):
         sql = directory / sub / "migration.sql"
-        if not sql.is_file():
+        if not sql.is_file() or not _inside(sql, root):
             continue
         text = _read(sql)
         if text is None:
             continue
         migrations.append(_Migration(sub, sql, text))
-        if (directory / sub / "snapshot.json").is_file():
+        if (directory / sub / "snapshot.json").is_file() and _inside(directory / sub / "snapshot.json", root):
             snapshot = directory / sub / "snapshot.json"
     if not migrations:
         return None

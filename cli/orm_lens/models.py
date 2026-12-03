@@ -30,6 +30,17 @@ ORM_LABELS = {
 SCHEMA_ORMS = frozenset({"prisma", "drizzle"})
 
 
+def schema_model_names(index: Any) -> dict[str, set[str]]:
+    """Names of the schema-file models (Prisma, Drizzle) of each app. A key
+    in a schema file always points inside that same schema."""
+    out: dict[str, set[str]] = {}
+    for app in index.apps:
+        names = {m.name for m in app.models if is_schema_model(m)}
+        if names:
+            out.setdefault(app.name, set()).update(names)
+    return out
+
+
 def is_schema_model(model: Any) -> bool:
     """True when ``model`` comes from a schema file (:data:`SCHEMA_ORMS`)."""
     return getattr(model, "orm", "django") in SCHEMA_ORMS

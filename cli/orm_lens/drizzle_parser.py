@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -117,9 +118,28 @@ class _Snapshot:
     tables: list[_Table]
 
 
-def _line_at(text: str, offset: int) -> int:
-    """Zero-based line of ``offset``."""
-    return text.count("\n", 0, max(offset, 0))
+_DECODER = json.JSONDecoder()
+
+
+class _Lines:
+    """Zero-based line of an offset, with the line breaks found once per
+    snapshot: a large flat snapshot has thousands of entities."""
+
+    def __init__(self, text: str) -> None:
+        self._breaks = [m.start() for m in re.finditer("\n", text)]
+
+    def at(self, offset: int) -> int:
+        return bisect_left(self._breaks, max(offset, 0))
+
+
+def _value_end(text: str, position: int) -> int:
+    """Offset just past the JSON value that starts at ``position``."""
+    while position < len(text) and text[position] in " \t\r\n":
+        position += 1
+    try:
+        return _DECODER.raw_decode(text, position)[1]
+    except ValueError:
+        return position
 
 
 def _text(value: Any) -> str:
@@ -174,14 +194,17 @@ def _items(value: Any) -> list[tuple[str, Any]]:
 
 def _offsets(text: str, start: int, end: int, keys: Iterable[str]) -> dict[str, int]:
     """Offset of each ``"key":`` between ``start`` and ``end``, looked for in
-    order, so a key that repeats inside an earlier value is not taken for it."""
+    order. The search goes on after the value of the key just found, so a
+    key that repeats inside a value (a column named ``type`` after the
+    ``"type"`` of the one before) is not taken for it."""
     out: dict[str, int] = {}
     position = start
     for key in keys:
-        found = text.find(json.dumps(key) + ":", position, end)
+        token = json.dumps(key) + ":"
+        found = text.find(token, position, end)
         out[key] = found if found >= 0 else position
         if found >= 0:
-            position = found + 1
+            position = _value_end(text, found + len(token))
     return out
 
 
@@ -191,6 +214,7 @@ def _legacy_tables(raw: dict[str, Any], text: str) -> list[_Table]:
     if not isinstance(entries, dict):
         return []
     keys = [k for k, t in entries.items() if isinstance(t, dict)]
+    line_of = _Lines(text)
     starts = _offsets(text, max(text.find('"tables":'), 0), len(text), keys)
     out: list[_Table] = []
     for position, key in enumerate(keys):
@@ -200,7 +224,7 @@ def _legacy_tables(raw: dict[str, Any], text: str) -> list[_Table]:
         table = _Table(
             schema=_text(t.get("schema")),
             name=_text(t.get("name")) or key.rsplit(".", 1)[-1],
-            line=_line_at(text, start),
+            line=line_of.at(start),
         )
         columns = [(k, c) for k, c in _items(t.get("columns")) if isinstance(c, dict)]
         columns_at = text.find('"columns":', start, end)
@@ -214,7 +238,7 @@ def _legacy_tables(raw: dict[str, Any], text: str) -> list[_Table]:
                 default=_default(c.get("default")),
                 primary_key=bool(c.get("primaryKey")),
                 unique=bool(c.get("isUnique") or c.get("unique")),
-                line=_line_at(text, lines[key_name]),
+                line=line_of.at(lines[key_name]),
             )
         for pk in _values(t.get("compositePrimaryKeys")):
             names = _names(pk.get("columns") if isinstance(pk, dict) else pk)
@@ -241,7 +265,7 @@ def _legacy_tables(raw: dict[str, Any], text: str) -> list[_Table]:
                     table_to=_text(fk.get("tableTo")),
                     columns_to=_names(fk.get("columnsTo")),
                     on_delete=_on_delete(fk.get("onDelete")),
-                    line=_line_at(text, fk_lines[fk_key]),
+                    line=line_of.at(fk_lines[fk_key]),
                 )
             )
         out.append(table)
@@ -253,7 +277,7 @@ def _ddl_entities(text: str) -> list[tuple[dict[str, Any], int]]:
     match = re.search(r'"ddl"\s*:\s*\[', text)
     if not match:
         return []
-    decoder = json.JSONDecoder()
+    line_of = _Lines(text)
     position = match.end()
     out: list[tuple[dict[str, Any], int]] = []
     while True:
@@ -262,11 +286,11 @@ def _ddl_entities(text: str) -> list[tuple[dict[str, Any], int]]:
         if position >= len(text) or text[position] == "]":
             return out
         try:
-            entity, end = decoder.raw_decode(text, position)
+            entity, end = _DECODER.raw_decode(text, position)
         except ValueError:
             return out
         if isinstance(entity, dict):
-            out.append((entity, _line_at(text, position)))
+            out.append((entity, line_of.at(position)))
         position = end
 
 
@@ -426,7 +450,11 @@ def _apply_keys(model: ParsedModel, table: _Table, targets: dict[tuple[str, str]
                 line_number=fk.line,
             )
             model.fields.append(target)
-        target.related_model = targets.get((fk.schema_to, fk.table_to), fk.table_to)
+        # A target missing from the snapshot keeps its schema, so it is shown
+        # as written and never taken for a table of that name elsewhere.
+        target.related_model = targets.get((fk.schema_to, fk.table_to)) or (
+            f"{fk.schema_to}.{fk.table_to}" if fk.schema_to else fk.table_to
+        )
         one_to_one = any(key and key <= frozenset(fk.columns) for key in unique)
         target.relation_kind = "OneToOneField" if one_to_one else "ForeignKey"
         target.on_delete = fk.on_delete
@@ -494,7 +522,7 @@ def _is_regular_file_inside(path: Path, root: Path) -> bool:
         return False
 
 
-def _latest_legacy_snapshot(meta: Path, filenames: Collection[str]) -> Path | None:
+def _latest_legacy_snapshot(meta: Path, filenames: Collection[str], root: Path) -> Path | None:
     """The snapshot of the last migration in ``meta/_journal.json``.
 
     Snapshots are named after the migration's prefix (``0042_snapshot.json``,
@@ -502,15 +530,18 @@ def _latest_legacy_snapshot(meta: Path, filenames: Collection[str]) -> Path | No
     unreadable or names a snapshot that is not there.
     """
     snapshots = sorted(n for n in filenames if n.endswith("_snapshot.json"))
-    try:
-        journal = json.loads((meta / "_journal.json").read_text(encoding="utf-8-sig"))
-        entries = [e for e in journal["entries"] if isinstance(e, dict)]
-        last = max(entries, key=lambda e: e["idx"] if isinstance(e.get("idx"), int) else -1)
-        name = f"{_text(last.get('tag')).split('_', 1)[0]}_snapshot.json"
-        if name in filenames:
-            return meta / name
-    except (OSError, ValueError, LookupError, TypeError):
-        pass
+    journal_path = meta / "_journal.json"
+    # A named pipe or a link out of the workspace is not read.
+    if _is_regular_file_inside(journal_path, root):
+        try:
+            journal = json.loads(journal_path.read_text(encoding="utf-8-sig"))
+            entries = [e for e in journal["entries"] if isinstance(e, dict)]
+            last = max(entries, key=lambda e: e["idx"] if isinstance(e.get("idx"), int) else -1)
+            name = f"{_text(last.get('tag')).split('_', 1)[0]}_snapshot.json"
+            if name in filenames:
+                return meta / name
+        except (OSError, ValueError, LookupError, TypeError):
+            pass  # unreadable or malformed journal: the highest snapshot name stands in
     return meta / snapshots[-1] if snapshots else None
 
 
@@ -533,7 +564,7 @@ def iter_drizzle_snapshots(
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in _SKIP_DIRS)
         names = set(filenames)
         if here.name == "meta" and "_journal.json" in names:
-            snapshot = _latest_legacy_snapshot(here, names)
+            snapshot = _latest_legacy_snapshot(here, names, root)
             if snapshot is not None:
                 legacy[here.parent] = snapshot
         elif "snapshot.json" in names and "migration.sql" in names:

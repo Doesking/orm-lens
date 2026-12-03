@@ -51,6 +51,7 @@ from .models import (
     is_schema_model,
     related_model_app,
     resolve_related_tail,
+    schema_model_names,
 )
 
 
@@ -183,13 +184,19 @@ def _collect_edges(index: WorkspaceIndex) -> list[_Edge]:
             )
     user_model = find_user_model(index)
     user_name = user_model.name if user_model is not None else None
+    schema_names = schema_model_names(index)
     edges: list[_Edge] = []
     for app in index.apps:
         for model in app.models:
             for f in _columns(model):
                 if not f.is_relation or not f.related_model:
                     continue
-                if f.related_model == "self":
+                if is_schema_model(model):
+                    # A schema's keys name a model of the same schema, literally.
+                    if f.related_model not in schema_names.get(app.name, ()):
+                        continue
+                    target = f"{app.name}.{f.related_model}"
+                elif f.related_model == "self":
                     target = f"{app.name}.{model.name}"
                 else:
                     tail = resolve_related_tail(f.related_model, user_name)

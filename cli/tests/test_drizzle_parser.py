@@ -506,6 +506,8 @@ def test_mcp_accepts_a_drizzle_only_workspace(tmp_path: Path) -> None:
     assert "Drizzle" in missing.message
 
     _blog(tmp_path)
+    # The SQL migrations next to it would let the workspace in as well.
+    assert has_drizzle_snapshot(tmp_path)
     assert harden_path(str(tmp_path)) == tmp_path.resolve()
     clear_cache()
     args = {"workspace_root": str(tmp_path), "model": "users"}
@@ -517,3 +519,78 @@ def test_mcp_accepts_a_drizzle_only_workspace(tmp_path: Path) -> None:
         ("db.posts", "SET_NULL"),
         ("db.posts", "NO_ACTION"),
     ]
+
+
+def test_a_column_named_like_a_property_has_its_own_line(tmp_path: Path) -> None:
+    snapshot = _legacy(_table("things", [_col("id", "uuid", pk=True), _col("type"), _col("name")]))
+    _write(tmp_path, {"drizzle/meta/_journal.json": JOURNAL, "drizzle/meta/0001_snapshot.json": snapshot})
+    lines = snapshot.splitlines()
+    fields = _fields(_models(tmp_path)["things"])
+    for name in ("id", "type", "name"):
+        assert lines[fields[name].line_number].strip() == f'"{name}": {{', name
+
+
+def test_a_missing_target_keeps_its_schema(tmp_path: Path) -> None:
+    snapshot = _legacy(
+        _table("users", [_col("id", "uuid", pk=True)]),
+        _table(
+            "accounts",
+            [_col("id", "uuid", pk=True), _col("owner_id", "uuid")],
+            fks=(_fk("accounts", ["owner_id"], "users", ["id"], "cascade", schemaTo="auth"),),
+        ),
+    )
+    _write(tmp_path, {"drizzle/meta/_journal.json": JOURNAL, "drizzle/meta/0001_snapshot.json": snapshot})
+    assert _fields(_models(tmp_path)["accounts"])["owner_id"].related_model == "auth.users"
+    index = scan_workspace(str(tmp_path), include_other_orms=True)
+    assert "owner_id" not in [line for line in build_dbml(index).splitlines() if line.startswith("Ref:")].__str__()
+    assert "accounts }o--||" not in _build_mermaid(index)
+
+
+def test_keys_stay_inside_their_schema(tmp_path: Path) -> None:
+    # A table named "self", and a key to a table this snapshot does not
+    # have while a Prisma schema next to it does.
+    snapshot = _legacy(
+        _table("self", [_col("id", "uuid", pk=True)]),
+        _table(
+            "sessions",
+            [_col("id", "uuid", pk=True), _col("self_id", "uuid"), _col("user_id", "uuid")],
+            fks=(
+                _fk("sessions", ["self_id"], "self", ["id"], "cascade"),
+                _fk("sessions", ["user_id"], "users", ["id"], "cascade"),
+            ),
+        ),
+    )
+    _write(
+        tmp_path,
+        {
+            "drizzle/meta/_journal.json": JOURNAL,
+            "drizzle/meta/0001_snapshot.json": snapshot,
+            "prisma/schema.prisma": (
+                'datasource db {\n  provider = "postgresql"\n  url = env("DB")\n}\n\n'
+                "model users {\n  id String @id\n}\n"
+            ),
+        },
+    )
+    index = scan_workspace(str(tmp_path), include_other_orms=True)
+    refs = [line for line in build_dbml(index).splitlines() if line.startswith("Ref:")]
+    assert refs == ["Ref: drizzle.sessions.self_id > drizzle.self.id [delete: cascade]"]
+    mermaid = _build_mermaid(index)
+    assert "self_id" in mermaid and "user_id [" not in mermaid
+
+
+def test_a_journal_that_is_not_a_file_is_not_read(tmp_path: Path) -> None:
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("no named pipes here")
+    meta = tmp_path / "drizzle" / "meta"
+    meta.mkdir(parents=True)
+    os.mkfifo(meta / "_journal.json")
+    (meta / "0001_snapshot.json").write_text(BLOG, encoding="utf-8")
+    models, read = scan_drizzle_models(tmp_path)
+    assert read == 1 and len(models) == 7
+
+
+def test_describe_keeps_a_dot_in_the_table_name(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    snapshot = _legacy(("public.auth.users", _table("auth.users", [_col("id", "uuid", pk=True)])[1]))
+    _write(tmp_path, {"drizzle/meta/_journal.json": JOURNAL, "drizzle/meta/0001_snapshot.json": snapshot})
+    assert main(["describe", "auth_users", "--path", str(tmp_path)]) == 0
+    assert 'pgTable("auth.users")' in capsys.readouterr().out
