@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from orm_lens.models import ParsedModel
 from orm_lens.parser import scan_workspace
 
 SHOP_BOOK = (
@@ -34,8 +35,8 @@ class PlainClassSameNameTest(unittest.TestCase):
         self.models_dir = self.app_dir / "models"
         self.models_dir.mkdir()
 
-    def _scan(self) -> dict[str, object]:
-        return {m.name: m for a in scan_workspace(str(self.root)).apps for m in a.models}
+    def _scan(self) -> list[ParsedModel]:
+        return [m for a in scan_workspace(str(self.root)).apps for m in a.models]
 
     def test_plain_class_is_not_a_model(self) -> None:
         """A ``class Book:`` next to a real ``class Book(models.Model):`` yields one model."""
@@ -43,7 +44,8 @@ class PlainClassSameNameTest(unittest.TestCase):
         self.models_dir.joinpath("plain.py").write_text(SHOP_PLAIN, encoding="utf-8")
         models = self._scan()
         self.assertEqual(len(models), 1)
-        self.assertEqual(models["Book"].fields[0].name, "title")
+        self.assertEqual(models[0].name, "Book")
+        self.assertEqual(models[0].fields[0].name, "title")
 
     def test_object_base_is_not_a_model(self) -> None:
         """``class Book(object):`` is also filtered out."""
@@ -51,7 +53,8 @@ class PlainClassSameNameTest(unittest.TestCase):
         self.models_dir.joinpath("plain.py").write_text(SHOP_PLAIN_OBJECT, encoding="utf-8")
         models = self._scan()
         self.assertEqual(len(models), 1)
-        self.assertEqual(models["Book"].fields[0].name, "title")
+        self.assertEqual(models[0].name, "Book")
+        self.assertEqual(models[0].fields[0].name, "title")
 
 
 if __name__ == "__main__":
