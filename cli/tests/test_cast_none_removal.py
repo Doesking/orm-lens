@@ -57,6 +57,28 @@ class User(AbstractUser):
     email = models.EmailField(unique=True)
 """
 
+USER_MODEL_CAST_NONE_SPACE = """\
+from typing import Any, cast
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    username = cast(Any, None )
+    email = models.EmailField(unique=True)
+"""
+
+USER_MODEL_CAST_NONE_TRAILING_COMMA = """\
+from typing import Any, cast
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+
+
+class User(AbstractUser):
+    username = cast(Any, None,)
+    email = models.EmailField(unique=True)
+"""
+
 
 def _scan_model(source: str) -> set[str]:
     with tempfile.TemporaryDirectory() as tmp:
@@ -85,6 +107,16 @@ class CastNoneRemovalTest(unittest.TestCase):
         """``cast(Any, something)`` is not a removal."""
         fields = _scan_model(USER_MODEL_CAST_NOT_NONE)
         self.assertIn("username", fields)
+
+    def test_cast_any_none_with_space_before_paren(self) -> None:
+        """``cast(Any, None )`` (space before `)`) is still a removal."""
+        fields = _scan_model(USER_MODEL_CAST_NONE_SPACE)
+        self.assertNotIn("username", fields)
+
+    def test_cast_any_none_with_trailing_comma(self) -> None:
+        """``cast(Any, None,)`` (trailing comma) is still a removal."""
+        fields = _scan_model(USER_MODEL_CAST_NONE_TRAILING_COMMA)
+        self.assertNotIn("username", fields)
 
 
 if __name__ == "__main__":
