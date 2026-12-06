@@ -81,6 +81,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plain base that explicitly removes a field with `slug = None`.
   Fixes #405 (#418).
 
+- **parser: a plain class is never a model, even when a model shares its name.**
+  `class Group:` or `class Group(object):` next to a real `Group(models.Model)`
+  was emitted as a second model. Fixes #401 (#411).
+
+- **parser: django-polymorphic's content-type relation is recognized.**
+  `polymorphic_ctype` belongs to the first concrete `PolymorphicModel` subclass
+  and is not reported again on multi-table children. Fixes #403 (#412).
+
 - **parser: `field = cast(Any, None)` removes an inherited field.** Typed
   projects such as PostHog write it instead of `= None` so mypy accepts the
   override; `typing.cast(...)` and types with commas (`dict[str, Any]`) work
