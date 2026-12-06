@@ -88,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **parser: django-polymorphic's content-type relation is recognized.**
   `polymorphic_ctype` belongs to the first concrete `PolymorphicModel` subclass
   and is not reported again on multi-table children. Fixes #403 (#412).
+
 - **parser: `field = cast(Any, None)` removes an inherited field.** Typed
   projects such as PostHog write it instead of `= None` so mypy accepts the
   override; `typing.cast(...)` and types with commas (`dict[str, Any]`) work
