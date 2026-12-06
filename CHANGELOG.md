@@ -81,6 +81,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plain base that explicitly removes a field with `slug = None`.
   Fixes #405 (#418).
 
+- **parser: a plain class is never a model, even when a model shares its name.**
+  `class Group:` or `class Group(object):` next to a real `Group(models.Model)`
+  was emitted as a second model. Fixes #401 (#411).
+
+- **parser: django-polymorphic's content-type relation is recognized.**
+  `polymorphic_ctype` belongs to the first concrete `PolymorphicModel` subclass
+  and is not reported again on multi-table children. Fixes #403 (#412).
+
 ## [py-1.18.8] - 2026-12-01
 
 > Fewer false drift reports, and more third-party fields recognised.
@@ -285,9 +293,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `models.Choices(...)`, `models.TextChoices(...)`, and
   `models.IntegerChoices(...)` assignments inside model bodies so they are
   not reported as undeclared/unmigrated columns. Fixes #406 (#410).
-- Exclude plain helper classes from Django model results when their name
-  matches a real model (#401).
-
 - `migration-risk` only warns about a known varchar length change when the
   column shrinks. Replay field lengths across migrations, include the old and
   new lengths in narrowing warnings, and retain conservative warnings for

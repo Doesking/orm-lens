@@ -1641,6 +1641,21 @@ _THIRD_PARTY_BASE_FIELDS: dict[tuple[str, str], tuple[ParsedField, ...]] = {
         _django_field("restored_at", "DateTimeField", "blank=True, null=True", "SoftDeleteModel"),
         _django_field("transaction_id", "UUIDField", "blank=True, null=True", "SoftDeleteModel"),
     ),
+    ("polymorphic.models", "PolymorphicModel"): (
+        ParsedField(
+            name="polymorphic_ctype",
+            type="ForeignKey",
+            args='"contenttypes.ContentType", null=True, editable=False, '
+            'on_delete=models.CASCADE, related_name="polymorphic_%(app_label)s.%(class)s_set+"',
+            is_relation=True,
+            line_number=0,
+            related_model="contenttypes.ContentType",
+            relation_kind="ForeignKey",
+            related_name="polymorphic_%(app_label)s.%(class)s_set+",
+            on_delete="CASCADE",
+            inherited_from="PolymorphicModel",
+        ),
+    ),
     ("rest_framework_api_key.models", "AbstractAPIKey"): (
         _django_field("id", "CharField", "max_length=150, unique=True, primary_key=True, editable=False", "AbstractAPIKey"),
         _django_field("prefix", "CharField", "max_length=8, unique=True, editable=False", "AbstractAPIKey"),
