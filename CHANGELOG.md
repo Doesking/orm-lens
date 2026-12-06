@@ -81,6 +81,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plain base that explicitly removes a field with `slug = None`.
   Fixes #405 (#418).
 
+- **parser: `field = cast(Any, None)` removes an inherited field.** Typed
+  projects such as PostHog write it instead of `= None` so mypy accepts the
+  override; `typing.cast(...)` and types with commas (`dict[str, Any]`) work
+  too. Fixes #408 (#413).
+
 - **parser: models in sub-packages below `models/` are scanned.** Both
   parsers opened only files directly inside a `models/` folder, so PostHog's
   `models/team/team.py` and Plane's `db/models/integration/` were invisible
