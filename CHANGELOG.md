@@ -88,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **parser: django-polymorphic's content-type relation is recognized.**
   `polymorphic_ctype` belongs to the first concrete `PolymorphicModel` subclass
   and is not reported again on multi-table children. Fixes #403 (#412).
+
 - **parser: models in sub-packages below `models/` are scanned.** Both
   parsers opened only files directly inside a `models/` folder, so PostHog's
   `models/team/team.py` and Plane's `db/models/integration/` were invisible
