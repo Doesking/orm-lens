@@ -357,6 +357,41 @@ class User(AbstractUser):
         self.assertIn("username", [f.name for f in u[0].fields])
         self.assertNotIn("username", u[0].removed_fields)
 
+    def test_a_comment_cast_after_a_triple_quoted_annotation_is_not_the_rhs(self):
+        # The triple-quoted string must close at its own delimiter; the
+        # ``cast`` inside the trailing comment is not the assignment RHS, so
+        # ``username`` stays a removal (its RHS is a plain ``None``).
+        src = """
+from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, \"\"\"note\"\"\"] = None  # \"\"\" = cast(Any, None)
+"""
+        u = parse_models_file("accounts/models.py", src)
+        self.assertIn("username", u[0].removed_fields)
+        self.assertNotIn("username", [f.name for f in u[0].fields])
+
+    def test_adjacent_triple_quoted_strings_do_not_stall_the_scan(self):
+        # Overlapping string alternatives used to allow catastrophic
+        # backtracking on adjacent quotes; the scanner must stay linear and
+        # still read the real RHS (``= None``) as a removal.
+        src = (
+            "\nfrom django.db.models import CharField as cast\n"
+            "from typing import Annotated\n"
+            "from django.contrib.auth.models import AbstractUser\n"
+            "\n\n"
+            "class User(AbstractUser):\n"
+            "    username: Annotated[str, "
+            + '"' * 96
+            + "] = None\n"
+        )
+        u = parse_models_file("accounts/models.py", src)
+        self.assertIn("username", u[0].removed_fields)
+        self.assertNotIn("username", [f.name for f in u[0].fields])
+
 
 if __name__ == "__main__":
     unittest.main()

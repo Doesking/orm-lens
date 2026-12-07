@@ -287,3 +287,36 @@ class User(AbstractUser):
   assert.ok(u.fields.some((f) => f.name === 'username'));
   assert.ok(!(u.removedFields ?? []).includes('username'));
 });
+
+test('a comment cast after a triple-quoted annotation is not read as the RHS', () => {
+  // The triple-quoted string must close at its own delimiter; the `cast`
+  // inside the trailing comment is not the assignment RHS, so `username`
+  // stays a removal (its RHS is a plain `None`).
+  const u = user(`from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, \"\"\"note\"\"\"] = None  # \"\"\" = cast(Any, None)
+`);
+  assert.ok((u.removedFields ?? []).includes('username'));
+  assert.ok(!u.fields.some((f) => f.name === 'username'));
+});
+
+test('adjacent triple-quoted strings do not stall the scan', () => {
+  // Overlapping string alternatives used to allow catastrophic backtracking
+  // on adjacent quotes; the scanner must stay linear and still read the real
+  // RHS (`= None`) as a removal.
+  const quotes = '"'.repeat(96); // 32 adjacent `"""` runs
+  const u = user(`from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, ${quotes}] = None
+`);
+  assert.ok((u.removedFields ?? []).includes('username'));
+  assert.ok(!u.fields.some((f) => f.name === 'username'));
+});

@@ -211,16 +211,51 @@ const FIELD_IMPORT_RE =
   /^from\s+(?:django\.db\.models(?:\.[\w.]+)?|django\.contrib\.postgres\.(?:fields(?:\.[\w.]+)?|search))\s+import\s+/;
 const IMPORT_ALIAS_RE = /^([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)$/;
 // The bare callee of a `name = cast(...)` assignment, read from the assignment
-// RHS. The non-greedy prefix allows any code before the `=` but consumes
-// quoted strings whole, so a `#` inside a quoted annotation (e.g.
-// `Annotated[str, "# x"]`) is not treated as a comment, while a `#` starting a
-// real trailing comment still stops the prefix — a `cast(...)` inside a
-// comment is never matched. Deliberately does not match `typing.cast(...)` — a
-// qualified call cannot be a field alias — so a real removal
-// (`username = cast(Any, None)`) stays a removal even when a field class
-// happens to be imported as `cast` elsewhere in the file.
-const CAST_CALLEE_RE =
-  /^(?:[^"'\n#]|"""(?:[\s\S]*?)"""|'''(?:[\s\S]*?)'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)/;
+// RHS. A `#` inside a quoted annotation (e.g. `Annotated[str, "# x"]`) is not
+// treated as a comment, while a `#` starting a real trailing comment still
+// stops the scan — a `cast(...)` inside a comment is never matched.
+// Deliberately does not match `typing.cast(...)` — a qualified call cannot be
+// a field alias — so a real removal (`username = cast(Any, None)`) stays a
+// removal even when a field class happens to be imported as `cast` elsewhere
+// in the file. A linear scan replaces a regex because overlapping string
+// alternatives (`"""..."""` vs. `"..."`) allow catastrophic backtracking on
+// adjacent quotes, stalling the scan; the scanner consumes each quoted string
+// through its first unescaped closing delimiter, atomically.
+function findCastCallee(line: string): string | null {
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === '#' || c === '\n') return null; // comment / end of line
+    if (c === '"' || c === "'") {
+      const q = c;
+      const triple = line.startsWith(q + q + q, i);
+      let j = i + (triple ? 3 : 1);
+      while (j < line.length) {
+        if (line[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (triple ? line.startsWith(q + q + q, j) : line[j] === q) {
+          j += triple ? 3 : 1;
+          break;
+        }
+        j++;
+      }
+      i = j;
+      continue;
+    }
+    if (c === '=') {
+      const m = line
+        .slice(i + 1)
+        .match(/^\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)/);
+      if (m) return m[1];
+      i++;
+      continue;
+    }
+    i++;
+  }
+  return null;
+}
 
 function linesInsideStrings(lines: string[]): Set<number> {
   const inside = new Set<number>();
@@ -602,7 +637,7 @@ export function collectDefs(filePath: string, content: string): ParsedModel[] {
         // `cast(...)` whose callee is a field class imported under that name
         // (`from django.db.models import CharField as cast`) is an aliased
         // field declaration, not a removal — let the alias branch parse it.
-        const castCallee = innerLine.match(CAST_CALLEE_RE)?.[1];
+        const castCallee = findCastCallee(innerLine);
         // Only a field alias bound before this assignment can make the call a
         // declaration; an import after the class is not in scope yet (#497).
         const castAlias = castCallee ? fieldAliases.get(castCallee) : undefined;

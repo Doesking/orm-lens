@@ -148,18 +148,55 @@ _FIELD_IMPORT_RE = re.compile(
     r"\s+import\s+"
 )
 _IMPORT_ALIAS_RE = re.compile(r"([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)")
-# The bare callee of a ``name = cast(...)`` assignment, read from the assignment
-# RHS. The non-greedy prefix allows any code before the ``=`` but consumes
-# quoted strings whole, so a ``#`` inside a quoted annotation (e.g.
-# ``Annotated[str, "# x"]``) is not treated as a comment, while a ``#`` starting
-# a real trailing comment still stops the prefix — a ``cast(...)`` inside a
-# comment is never matched. Deliberately does not match ``typing.cast(...)`` —
-# a qualified call cannot be a field alias — so a real removal
-# (``username = cast(Any, None)``) stays a removal even when a field class
-# happens to be imported as ``cast`` elsewhere in the file.
-_CAST_CALLEE_RE = re.compile(
-    r"^(?:[^\"'\n#]|\"\"\"(?:[\s\S]*?)\"\"\"|'''(?:[\s\S]*?)'''|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)"
-)
+# The bare callee of a ``name = cast(...)`` assignment, read from the
+# assignment RHS. A ``#`` inside a quoted annotation (e.g.
+# ``Annotated[str, "# x"]``) is not treated as a comment, while a ``#``
+# starting a real trailing comment still stops the scan — a ``cast(...)``
+# inside a comment is never matched. Deliberately does not match
+# ``typing.cast(...)`` — a qualified call cannot be a field alias — so a real
+# removal (``username = cast(Any, None)``) stays a removal even when a field
+# class happens to be imported as ``cast`` elsewhere in the file. A linear
+# scan replaces a regex because overlapping string alternatives
+# (``"""..."""`` vs. ``"..."``) allow catastrophic backtracking on adjacent
+# quotes, stalling the scan; the scanner consumes each quoted string through
+# its first unescaped closing delimiter, atomically.
+_CAST_CALLEE_TAIL_RE = re.compile(r"\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)")
+
+
+def _find_cast_callee(line: str) -> str | None:
+    """Return the callee name of a ``cast(..., None)`` call on one line, or None."""
+    i = 0
+    n = len(line)
+    while i < n:
+        c = line[i]
+        if c in "#\n":
+            return None
+        if c in "\"'":
+            q = c
+            triple = line.startswith(q * 3, i)
+            j = i + (3 if triple else 1)
+            while j < n:
+                if line[j] == "\\":
+                    j += 2
+                    continue
+                if triple:
+                    if line.startswith(q * 3, j):
+                        j += 3
+                        break
+                elif line[j] == q:
+                    j += 1
+                    break
+                j += 1
+            i = j
+            continue
+        if c == "=":
+            m = _CAST_CALLEE_TAIL_RE.match(line, i + 1)
+            if m:
+                return m.group(1)
+            i += 1
+            continue
+        i += 1
+    return None
 
 
 def _read_multiline_class(lines: Sequence[str], start: int):
@@ -1204,12 +1241,12 @@ def _collect_defs(
                     # imported under that name (``from django.db.models import
                     # CharField as cast``) is an aliased field declaration, not
                     # a removal — let the alias branch parse it.
-                    cast_callee = _CAST_CALLEE_RE.search(inner)
+                    cast_callee = _find_cast_callee(inner)
                     # Only a field alias bound before this assignment can make
                     # the call a declaration; an import after the class is not
                     # in scope yet.
                     cast_alias = (
-                        field_aliases.get(cast_callee[1]) if cast_callee else None
+                        field_aliases.get(cast_callee) if cast_callee else None
                     )
                     if cast_alias is None or cast_alias[1] > j:
                         model.removed_fields.extend(re.split(r"\s*=\s*", removed[1]))
