@@ -148,11 +148,13 @@ _FIELD_IMPORT_RE = re.compile(
     r"\s+import\s+"
 )
 _IMPORT_ALIAS_RE = re.compile(r"([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)")
-# The bare callee of a ``name = cast(...)`` assignment. Deliberately does not
-# match ``typing.cast(...)`` — a qualified call cannot be a field alias — so a
-# real removal (``username = cast(Any, None)``) stays a removal even when a
-# field class happens to be imported as ``cast`` elsewhere in the file.
-_CAST_CALLEE_RE = re.compile(r"=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)")
+# The bare callee of a ``name = cast(...)`` assignment. Anchored to the
+# assignment RHS: the ``^[^#\n]*?`` prefix forbids a ``#`` before the ``=``, so
+# a ``cast(...)`` inside a trailing comment is not matched. Deliberately does
+# not match ``typing.cast(...)`` — a qualified call cannot be a field alias —
+# so a real removal (``username = cast(Any, None)``) stays a removal even when
+# a field class happens to be imported as ``cast`` elsewhere in the file.
+_CAST_CALLEE_RE = re.compile(r"^[^#\n]*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)")
 
 
 def _read_multiline_class(lines: Sequence[str], start: int):
@@ -901,8 +903,11 @@ def _lines_inside_strings(lines: Sequence[str]) -> frozenset[int]:
     return frozenset(inside)
 
 
-def _field_import_aliases(lines: Sequence[str], in_string: frozenset[int]) -> dict[str, str]:
-    aliases: dict[str, str] = {}
+def _field_import_aliases(
+    lines: Sequence[str], in_string: frozenset[int]
+) -> dict[str, tuple[str, int]]:
+    """Map a field-class alias to its (imported type, import line index)."""
+    aliases: dict[str, tuple[str, int]] = {}
     for i, line in enumerate(lines):
         match = _FIELD_IMPORT_RE.match(line)
         if not match or i in in_string:
@@ -917,7 +922,7 @@ def _field_import_aliases(lines: Sequence[str], in_string: frozenset[int]) -> di
         for name in names.split(","):
             alias = _IMPORT_ALIAS_RE.fullmatch(name.strip())
             if alias and alias[1] in _BARE_FIELD_NAMES:
-                aliases[alias[2]] = alias[1]
+                aliases[alias[2]] = (alias[1], i)
     return aliases
 
 
@@ -932,7 +937,7 @@ def _collect_defs(
     file_path: str,
     content: str,
     non_model_names: set[str] | None = None,
-    field_aliases: dict[str, str] | None = None,
+    field_aliases: dict[str, tuple[str, int]] | None = None,
     scope: str = "",
     keep: Collection[str] = (),
     dropped: dict[str, list[str]] | None = None,
@@ -1195,7 +1200,13 @@ def _collect_defs(
                     # CharField as cast``) is an aliased field declaration, not
                     # a removal — let the alias branch parse it.
                     cast_callee = _CAST_CALLEE_RE.search(inner)
-                    if cast_callee is None or cast_callee[1] not in field_aliases:
+                    # Only a field alias bound before this assignment can make
+                    # the call a declaration; an import after the class is not
+                    # in scope yet.
+                    cast_alias = (
+                        field_aliases.get(cast_callee[1]) if cast_callee else None
+                    )
+                    if cast_alias is None or cast_alias[1] > j:
                         model.removed_fields.extend(re.split(r"\s*=\s*", removed[1]))
                         j += 1
                         continue
@@ -1203,7 +1214,8 @@ def _collect_defs(
             alias_match = (
                 active_rx["ALIASED_FIELD_RE"].match(inner) if field_aliases else None
             )
-            aliased_type = field_aliases.get(alias_match[2]) if alias_match else None
+            alias_info = field_aliases.get(alias_match[2]) if alias_match else None
+            aliased_type = alias_info[0] if alias_info else None
             fm = (
                 alias_match
                 if aliased_type
@@ -1296,7 +1308,7 @@ def _nested_abstract_defs(
     file_path: str,
     lines: Sequence[str],
     in_string: frozenset[int],
-    field_aliases: dict[str, str],
+    field_aliases: dict[str, tuple[str, int]],
     start: int,
     end: int,
     indent: int,

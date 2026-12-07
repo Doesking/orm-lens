@@ -235,6 +235,40 @@ class User(AbstractUser):
         self.assertNotIn("username", user.removed_fields)
         self.assertIn("email", field_names)
 
+    def test_a_trailing_comment_mentioning_cast_is_not_a_field_alias(self):
+        # The ``cast`` inside the comment is not a call, so ``username = None``
+        # must still remove the inherited field even with ``CharField as cast``
+        # imported. The callee guard must not read the comment.
+        src = """
+from django.db.models import CharField as cast
+from django.contrib.auth.models import AbstractUser
+
+class User(AbstractUser):
+    username = None  # was: username = cast(Any, None)
+"""
+        models = parse_models_file("accounts/models.py", src)
+        user = next(m for m in models if m.name == "User")
+        self.assertIn("username", user.removed_fields)
+        self.assertNotIn("username", [f.name for f in user.fields])
+
+    def test_a_field_alias_imported_after_the_class_is_not_bound(self):
+        # At the assignment ``cast`` is typing.cast, so ``username =
+        # cast(Any, None)`` is a removal; the later ``CharField as cast`` import
+        # is not in scope yet and must not declare the field.
+        src = """
+from typing import Any, cast
+from django.contrib.auth.models import AbstractUser
+
+class User(AbstractUser):
+    username = cast(Any, None)
+
+from django.db.models import CharField as cast
+"""
+        models = parse_models_file("accounts/models.py", src)
+        user = next(m for m in models if m.name == "User")
+        self.assertIn("username", user.removed_fields)
+        self.assertNotIn("username", [f.name for f in user.fields])
+
 
 if __name__ == "__main__":
     unittest.main()

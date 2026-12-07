@@ -210,11 +210,13 @@ const BARE_FIELD_NAMES = new Set(BARE_FIELD_TYPES.split('|'));
 const FIELD_IMPORT_RE =
   /^from\s+(?:django\.db\.models(?:\.[\w.]+)?|django\.contrib\.postgres\.(?:fields(?:\.[\w.]+)?|search))\s+import\s+/;
 const IMPORT_ALIAS_RE = /^([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)$/;
-// The bare callee of a `name = cast(...)` assignment. Deliberately does not
+// The bare callee of a `name = cast(...)` assignment. Anchored to the
+// assignment RHS: the `^[^#\n]*?` prefix forbids a `#` before the `=`, so a
+// `cast(...)` inside a trailing comment is not matched. Deliberately does not
 // match `typing.cast(...)` — a qualified call cannot be a field alias — so a
 // real removal (`username = cast(Any, None)`) stays a removal even when a
 // field class happens to be imported as `cast` elsewhere in the file.
-const CAST_CALLEE_RE = /=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)/;
+const CAST_CALLEE_RE = /^[^#\n]*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)/;
 
 function linesInsideStrings(lines: string[]): Set<number> {
   const inside = new Set<number>();
@@ -238,8 +240,8 @@ function linesInsideStrings(lines: string[]): Set<number> {
   return inside;
 }
 
-function fieldImportAliases(lines: string[], insideStrings: Set<number>): Map<string, string> {
-  const aliases = new Map<string, string>();
+function fieldImportAliases(lines: string[], insideStrings: Set<number>): Map<string, { type: string; line: number }> {
+  const aliases = new Map<string, { type: string; line: number }>();
   for (let i = 0; i < lines.length; i++) {
     if (insideStrings.has(i)) continue;
     const line = lines[i];
@@ -255,7 +257,7 @@ function fieldImportAliases(lines: string[], insideStrings: Set<number>): Map<st
     }
     for (const name of names.split(',')) {
       const alias = name.trim().match(IMPORT_ALIAS_RE);
-      if (alias && BARE_FIELD_NAMES.has(alias[1])) aliases.set(alias[2], alias[1]);
+      if (alias && BARE_FIELD_NAMES.has(alias[1])) aliases.set(alias[2], { type: alias[1], line: i });
     }
   }
   return aliases;
@@ -597,7 +599,10 @@ export function collectDefs(filePath: string, content: string): ParsedModel[] {
         // (`from django.db.models import CharField as cast`) is an aliased
         // field declaration, not a removal — let the alias branch parse it.
         const castCallee = innerLine.match(CAST_CALLEE_RE)?.[1];
-        if (!castCallee || !fieldAliases.has(castCallee)) {
+        // Only a field alias bound before this assignment can make the call a
+        // declaration; an import after the class is not in scope yet (#497).
+        const castAlias = castCallee ? fieldAliases.get(castCallee) : undefined;
+        if (!castCallee || !castAlias || castAlias.line > j) {
           (model.removedFields ??= []).push(...removed[1].split(/\s*=\s*/));
           j++;
           continue;
@@ -605,7 +610,7 @@ export function collectDefs(filePath: string, content: string): ParsedModel[] {
       }
 
       const aliasMatch = fieldAliases.size ? innerLine.match(ALIASED_FIELD_RE) : null;
-      const aliasedType = aliasMatch && fieldAliases.get(aliasMatch[2]);
+      const aliasedType = aliasMatch && fieldAliases.get(aliasMatch[2])?.type;
       const fieldMatch = aliasedType
         ? aliasMatch
         : innerLine.match(FIELD_RE) ?? innerLine.match(BARE_FIELD_RE);

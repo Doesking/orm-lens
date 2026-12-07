@@ -191,6 +191,36 @@ class User(AbstractUser):
   assert.ok(u.inheritedFields.some((f) => f.name === 'is_staff'), 'other inherited fields survive');
 });
 
+test('a trailing comment mentioning cast does not stop a None removal', () => {
+  const u = user(`from django.db.models import CharField as cast
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username = None  # was: username = cast(Any, None)
+`);
+  // The `cast` in the comment is not a call, so `username = None` is still a
+  // removal even though a field class is imported as `cast`.
+  assert.ok((u.removedFields ?? []).includes('username'), 'comment cast is not a field alias');
+  assert.ok(!u.inheritedFields.some((f) => f.name === 'username'), 'username is removed');
+});
+
+test('a field alias imported after the class is not bound at the assignment', () => {
+  const u = user(`from typing import Any, cast
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username = cast(Any, None)
+
+from django.db.models import CharField as cast
+`);
+  // At the assignment `cast` is typing.cast, so `username = cast(Any, None)`
+  // is a removal; the later `CharField as cast` import is not yet in scope.
+  assert.ok((u.removedFields ?? []).includes('username'), 'late cast import does not declare the field');
+  assert.ok(!u.fields.some((f) => f.name === 'username'), 'username is not declared');
+});
+
 test('a function after the model is not read as its body', () => {
   const u = user(`from django.contrib.auth.models import AbstractUser
 
