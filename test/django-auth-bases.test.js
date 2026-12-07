@@ -221,6 +221,21 @@ from django.db.models import CharField as cast
   assert.ok(!u.fields.some((f) => f.name === 'username'), 'username is not declared');
 });
 
+test('a quoted # in a field annotation does not hide the callee', () => {
+  const u = user(`from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, "# username"] = cast("Display name", None)
+`);
+  // The `#` inside the annotation string is not a comment, so `cast` is still
+  // the aliased CharField callee and `username` is a declared field.
+  assert.ok(u.fields.some((f) => f.name === 'username'), 'quoted # does not hide the callee');
+  assert.ok(!(u.removedFields ?? []).includes('username'), 'quoted # is not a removal');
+});
+
 test('a function after the model is not read as its body', () => {
   const u = user(`from django.contrib.auth.models import AbstractUser
 

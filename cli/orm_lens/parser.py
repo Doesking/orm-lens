@@ -148,13 +148,18 @@ _FIELD_IMPORT_RE = re.compile(
     r"\s+import\s+"
 )
 _IMPORT_ALIAS_RE = re.compile(r"([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)")
-# The bare callee of a ``name = cast(...)`` assignment. Anchored to the
-# assignment RHS: the ``^[^#\n]*?`` prefix forbids a ``#`` before the ``=``, so
-# a ``cast(...)`` inside a trailing comment is not matched. Deliberately does
-# not match ``typing.cast(...)`` — a qualified call cannot be a field alias —
-# so a real removal (``username = cast(Any, None)``) stays a removal even when
-# a field class happens to be imported as ``cast`` elsewhere in the file.
-_CAST_CALLEE_RE = re.compile(r"^[^#\n]*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)")
+# The bare callee of a ``name = cast(...)`` assignment, read from the assignment
+# RHS. The non-greedy prefix allows any code before the ``=`` but consumes
+# quoted strings whole, so a ``#`` inside a quoted annotation (e.g.
+# ``Annotated[str, "# x"]``) is not treated as a comment, while a ``#`` starting
+# a real trailing comment still stops the prefix — a ``cast(...)`` inside a
+# comment is never matched. Deliberately does not match ``typing.cast(...)`` —
+# a qualified call cannot be a field alias — so a real removal
+# (``username = cast(Any, None)``) stays a removal even when a field class
+# happens to be imported as ``cast`` elsewhere in the file.
+_CAST_CALLEE_RE = re.compile(
+    r"^(?:[^\"'\n#]|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)"
+)
 
 
 def _read_multiline_class(lines: Sequence[str], start: int):
@@ -1350,11 +1355,17 @@ def _nested_abstract_defs(
             for line in lines[k:stop]
         )
         # The block is parsed alone, so it gets the file's field-import aliases.
+        # Rebasing the alias line indices to block coordinates keeps the guard's
+        # "bound before the assignment" comparison in one coordinate system: an
+        # import before the class is not mistaken for a later one.
+        block_aliases = {
+            alias: (typ, line - k) for alias, (typ, line) in field_aliases.items()
+        }
         for nested in _collect_defs(
             file_path,
             block,
             non_model_names,
-            field_aliases=field_aliases,
+            field_aliases=block_aliases,
             scope=f"{outer}.",
         ):
             if not _is_abstract(nested):

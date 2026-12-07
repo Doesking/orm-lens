@@ -14,7 +14,7 @@ from orm_lens.mcp_server import (
     _rel_matches_target,
     _workspace_user_model,
 )
-from orm_lens.parser import parse_models_file
+from orm_lens.parser import _collect_defs, parse_models_file
 
 SAMPLE = '''
 from django.db import models
@@ -268,6 +268,47 @@ from django.db.models import CharField as cast
         user = next(m for m in models if m.name == "User")
         self.assertIn("username", user.removed_fields)
         self.assertNotIn("username", [f.name for f in user.fields])
+
+    def test_a_quoted_hash_in_an_annotation_does_not_hide_the_callee(self):
+        # The ``#`` inside the annotation string is not a comment, so ``cast``
+        # is still the aliased CharField callee and ``username`` is declared.
+        src = """
+from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+class User(AbstractUser):
+    username: Annotated[str, "# username"] = cast("Display name", None)
+"""
+        models = parse_models_file("accounts/models.py", src)
+        user = next(m for m in models if m.name == "User")
+        self.assertIn("username", [f.name for f in user.fields])
+        self.assertNotIn("username", user.removed_fields)
+
+    def test_nested_abstract_alias_uses_file_coordinates(self):
+        # `CharField as cast` is imported before the class (file line 2), but
+        # inside the dedented nested block the assignment is at block index 1.
+        # The alias position must be rebased to block coordinates, so the
+        # import still precedes the assignment and `username` is declared.
+        src = """
+
+from django.db.models import CharField as cast
+from django.contrib.auth.models import AbstractUser
+
+class Outer(AbstractUser):
+    class Meta:
+        abstract = True
+
+    class Inner(AbstractUser):
+        username = cast("Display name", None)
+
+        class Meta:
+            abstract = True
+"""
+        defs = {d.name: d for d in _collect_defs("accounts/models.py", src)}
+        inner = defs["Outer.Inner"]
+        self.assertIn("username", [f.name for f in inner.fields])
+        self.assertNotIn("username", inner.removed_fields)
 
 
 if __name__ == "__main__":

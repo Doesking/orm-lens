@@ -210,13 +210,17 @@ const BARE_FIELD_NAMES = new Set(BARE_FIELD_TYPES.split('|'));
 const FIELD_IMPORT_RE =
   /^from\s+(?:django\.db\.models(?:\.[\w.]+)?|django\.contrib\.postgres\.(?:fields(?:\.[\w.]+)?|search))\s+import\s+/;
 const IMPORT_ALIAS_RE = /^([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)$/;
-// The bare callee of a `name = cast(...)` assignment. Anchored to the
-// assignment RHS: the `^[^#\n]*?` prefix forbids a `#` before the `=`, so a
-// `cast(...)` inside a trailing comment is not matched. Deliberately does not
-// match `typing.cast(...)` — a qualified call cannot be a field alias — so a
-// real removal (`username = cast(Any, None)`) stays a removal even when a
-// field class happens to be imported as `cast` elsewhere in the file.
-const CAST_CALLEE_RE = /^[^#\n]*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)/;
+// The bare callee of a `name = cast(...)` assignment, read from the assignment
+// RHS. The non-greedy prefix allows any code before the `=` but consumes
+// quoted strings whole, so a `#` inside a quoted annotation (e.g.
+// `Annotated[str, "# x"]`) is not treated as a comment, while a `#` starting a
+// real trailing comment still stops the prefix — a `cast(...)` inside a
+// comment is never matched. Deliberately does not match `typing.cast(...)` — a
+// qualified call cannot be a field alias — so a real removal
+// (`username = cast(Any, None)`) stays a removal even when a field class
+// happens to be imported as `cast` elsewhere in the file.
+const CAST_CALLEE_RE =
+  /^(?:[^"'\n#]|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)/;
 
 function linesInsideStrings(lines: string[]): Set<number> {
   const inside = new Set<number>();
