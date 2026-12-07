@@ -148,6 +148,11 @@ _FIELD_IMPORT_RE = re.compile(
     r"\s+import\s+"
 )
 _IMPORT_ALIAS_RE = re.compile(r"([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)")
+# The bare callee of a ``name = cast(...)`` assignment. Deliberately does not
+# match ``typing.cast(...)`` — a qualified call cannot be a field alias — so a
+# real removal (``username = cast(Any, None)``) stays a removal even when a
+# field class happens to be imported as ``cast`` elsewhere in the file.
+_CAST_CALLEE_RE = re.compile(r"=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)")
 
 
 def _read_multiline_class(lines: Sequence[str], start: int):
@@ -1184,10 +1189,16 @@ def _collect_defs(
             if not cond_stack:
                 removed = rx["REMOVED_RE"].match(inner)
                 if removed:
-                    # ``name = None`` drops a field inherited from an abstract base.
-                    model.removed_fields.extend(re.split(r"\s*=\s*", removed[1]))
-                    j += 1
-                    continue
+                    # ``name = None`` drops a field inherited from an abstract
+                    # base. But a ``cast(...)`` whose callee is a field class
+                    # imported under that name (``from django.db.models import
+                    # CharField as cast``) is an aliased field declaration, not
+                    # a removal — let the alias branch parse it.
+                    cast_callee = _CAST_CALLEE_RE.search(inner)
+                    if cast_callee is None or cast_callee[1] not in field_aliases:
+                        model.removed_fields.extend(re.split(r"\s*=\s*", removed[1]))
+                        j += 1
+                        continue
 
             alias_match = (
                 active_rx["ALIASED_FIELD_RE"].match(inner) if field_aliases else None

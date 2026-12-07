@@ -210,6 +210,11 @@ const BARE_FIELD_NAMES = new Set(BARE_FIELD_TYPES.split('|'));
 const FIELD_IMPORT_RE =
   /^from\s+(?:django\.db\.models(?:\.[\w.]+)?|django\.contrib\.postgres\.(?:fields(?:\.[\w.]+)?|search))\s+import\s+/;
 const IMPORT_ALIAS_RE = /^([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)$/;
+// The bare callee of a `name = cast(...)` assignment. Deliberately does not
+// match `typing.cast(...)` — a qualified call cannot be a field alias — so a
+// real removal (`username = cast(Any, None)`) stays a removal even when a
+// field class happens to be imported as `cast` elsewhere in the file.
+const CAST_CALLEE_RE = /=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)/;
 
 function linesInsideStrings(lines: string[]): Set<number> {
   const inside = new Set<number>();
@@ -587,10 +592,16 @@ export function collectDefs(filePath: string, content: string): ParsedModel[] {
 
       const removed = innerLine.match(REMOVED_RE);
       if (removed) {
-        // `name = None` drops a field inherited from an abstract base.
-        (model.removedFields ??= []).push(...removed[1].split(/\s*=\s*/));
-        j++;
-        continue;
+        // `name = None` drops a field inherited from an abstract base. But a
+        // `cast(...)` whose callee is a field class imported under that name
+        // (`from django.db.models import CharField as cast`) is an aliased
+        // field declaration, not a removal — let the alias branch parse it.
+        const castCallee = innerLine.match(CAST_CALLEE_RE)?.[1];
+        if (!castCallee || !fieldAliases.has(castCallee)) {
+          (model.removedFields ??= []).push(...removed[1].split(/\s*=\s*/));
+          j++;
+          continue;
+        }
       }
 
       const aliasMatch = fieldAliases.size ? innerLine.match(ALIASED_FIELD_RE) : null;

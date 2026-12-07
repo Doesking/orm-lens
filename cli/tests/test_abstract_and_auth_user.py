@@ -216,6 +216,25 @@ class User(AbstractUser):
         self.assertNotIn("last_name", field_names)
         self.assertIn("email", field_names)
 
+    def test_aliased_cast_declares_a_field_not_a_removal(self):
+        # A field class imported as ``cast`` (e.g. ``CharField as cast``) makes
+        # ``name = cast(...)`` an aliased field declaration, not a removal, so
+        # the alias branch must win over the ``cast(..., None)`` removal check.
+        src = """
+from django.db.models import CharField as cast
+from django.contrib.auth.models import AbstractUser
+
+class User(AbstractUser):
+    username = cast("Display name", None)
+    email = models.EmailField(unique=True)
+"""
+        models = parse_models_file("accounts/models.py", src)
+        user = next(m for m in models if m.name == "User")
+        field_names = [f.name for f in user.fields]
+        self.assertIn("username", field_names)
+        self.assertNotIn("username", user.removed_fields)
+        self.assertIn("email", field_names)
+
 
 if __name__ == "__main__":
     unittest.main()

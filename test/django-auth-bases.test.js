@@ -176,6 +176,21 @@ class User(AbstractUser):
   assert.ok(names.includes('is_staff'));
 });
 
+test('a field whose class is imported as cast is a declaration, not a removal', () => {
+  const u = user(`from django.db.models import CharField as cast
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username = cast("Display name", None)
+`);
+  // The aliased `cast` is a CharField constructor, so `username` is a declared
+  // field on the model, not a `name = cast(..., None)` removal.
+  assert.ok(u.fields.some((f) => f.name === 'username'), 'aliased cast(...) declares the field');
+  assert.ok(!(u.removedFields ?? []).includes('username'), 'aliased cast(...) is not a removal');
+  assert.ok(u.inheritedFields.some((f) => f.name === 'is_staff'), 'other inherited fields survive');
+});
+
 test('a function after the model is not read as its body', () => {
   const u = user(`from django.contrib.auth.models import AbstractUser
 
