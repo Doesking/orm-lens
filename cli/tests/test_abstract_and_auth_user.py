@@ -392,6 +392,26 @@ class User(AbstractUser):
         self.assertIn("username", u[0].removed_fields)
         self.assertNotIn("username", [f.name for f in u[0].fields])
 
+    def test_a_chained_aliased_cast_declares_every_target(self):
+        # ``cast`` is a field class imported as an alias, so a chained
+        # assignment declares each target as that type; no target may be
+        # dropped.
+        src = """
+from django.db.models import CharField as cast
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username = first_name = cast("Display name", None)
+"""
+        u = parse_models_file("accounts/models.py", src)
+        names = [f.name for f in u[0].fields]
+        self.assertIn("username", names)
+        self.assertIn("first_name", names)
+        self.assertTrue(all(f.type == "CharField" for f in u[0].fields))
+        self.assertNotIn("username", u[0].removed_fields)
+        self.assertNotIn("first_name", u[0].removed_fields)
+
 
 if __name__ == "__main__":
     unittest.main()

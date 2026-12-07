@@ -1252,6 +1252,73 @@ def _collect_defs(
                         model.removed_fields.extend(re.split(r"\s*=\s*", removed[1]))
                         j += 1
                         continue
+                    # ``cast`` is a field class imported as an alias and bound
+                    # before this assignment, so the line declares a field,
+                    # not a removal. The single-target alias branch below
+                    # cannot parse a chained assignment
+                    # (``a = b = cast(...)``), so record each chained target
+                    # as a declared field of the aliased type.
+                    chained_targets = re.split(r"\s*=\s*", removed[1])
+                    if len(chained_targets) > 1:
+                        args_block, end_idx = _read_balanced_args(lines, j)
+                        args_inner = args_block.removesuffix(")")
+                        ftype = cast_alias[0]
+                        if ftype in _NOT_A_FIELD:
+                            j = end_idx + 1
+                            continue
+                        relation_kind = (
+                            "ManyToManyField"
+                            if ftype == "TaggableManager"
+                            else TREE_FIELD_ALIASES.get(ftype)
+                            or (ftype if ftype in RELATION_TYPES else None)
+                        )
+                        is_rel = relation_kind is not None
+                        base_field = ParsedField(
+                            name=chained_targets[0],
+                            type=ftype,
+                            args=args_inner.strip(),
+                            is_relation=is_rel,
+                            line_number=j,
+                            declaration_file=file_path,
+                        )
+                        if is_rel:
+                            base_field.relation_kind = relation_kind  # type: ignore[assignment]
+                            base_field.related_model = (
+                                "taggit.Tag"
+                                if ftype == "TaggableManager"
+                                else _extract_related(args_inner)
+                            )
+                            positional_od = relation_kind != "ManyToManyField"
+                            base_field.on_delete = _extract_on_delete(
+                                args_inner, positional=positional_od
+                            ) or (
+                                "CASCADE"
+                                if ftype == "ParentalKey"
+                                and not _has_on_delete_arg(args_inner, positional_od)
+                                else None
+                            )
+                            base_field.related_name = _extract_related_name(args_inner)
+                            if relation_kind == "ManyToManyField":
+                                explicit_through = _extract_through_model(args_inner)
+                                base_field.through_model = (
+                                    explicit_through
+                                    if explicit_through is not None
+                                    else "taggit.TaggedItem"
+                                    if ftype == "TaggableManager"
+                                    else None
+                                )
+                        target_scope = (
+                            cond_stack[-1].current_scope() if cond_stack else root_scope
+                        )
+                        _record_field(target_scope, base_field, is_conditional=False)
+                        for target in chained_targets[1:]:
+                            _record_field(
+                                target_scope,
+                                replace(base_field, name=target),
+                                is_conditional=False,
+                            )
+                        j = end_idx + 1
+                        continue
 
             alias_match = (
                 active_rx["ALIASED_FIELD_RE"].match(inner) if field_aliases else None

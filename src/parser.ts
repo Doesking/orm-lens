@@ -646,6 +646,67 @@ export function collectDefs(filePath: string, content: string): ParsedModel[] {
           j++;
           continue;
         }
+        // `cast` is a field class imported as an alias and bound before this
+        // assignment, so the line declares a field, not a removal. The
+        // single-target alias branch below cannot parse a chained assignment
+        // (`a = b = cast(...)`), so record each chained target as a declared
+        // field of the aliased type.
+        const chainedTargets = removed[1].split(/\s*=\s*/);
+        if (chainedTargets.length > 1) {
+          const { argsBlock, endIdx } = readBalancedArgs(lines, j);
+          const argsInner = argsBlock.slice(0, -1);
+          const fieldType = castAlias.type;
+          if (NOT_A_FIELD_TYPES.has(fieldType)) {
+            j = endIdx + 1;
+            continue;
+          }
+          const relationKind =
+            fieldType === 'TaggableManager'
+              ? 'ManyToManyField'
+              : TREE_FIELD_ALIASES[fieldType] ??
+                (RELATION_TYPES.includes(fieldType as RelationKind)
+                  ? (fieldType as RelationKind)
+                  : undefined);
+          const isRel = relationKind !== undefined;
+          const baseField: ParsedField = {
+            name: chainedTargets[0],
+            type: fieldType,
+            args: argsInner.trim(),
+            isRelation: isRel,
+            lineNumber: j,
+          };
+          if (isRel) {
+            baseField.relationKind = relationKind;
+            baseField.relatedModel =
+              fieldType === 'TaggableManager'
+                ? 'taggit.Tag'
+                : extractRelated(argsInner);
+            const positionalOnDelete = relationKind !== 'ManyToManyField';
+            const onDelete =
+              extractOnDelete(argsInner, positionalOnDelete) ||
+              (fieldType === 'ParentalKey' &&
+              !hasOnDeleteArg(argsInner, positionalOnDelete)
+                ? 'CASCADE'
+                : undefined);
+            if (onDelete) baseField.onDelete = onDelete;
+            const relatedName = extractRelatedName(argsInner);
+            if (relatedName) baseField.relatedName = relatedName;
+            if (relationKind === 'ManyToManyField') {
+              const throughModel = extractThroughModel(argsInner);
+              if (throughModel) {
+                baseField.throughModel = throughModel;
+              } else if (fieldType === 'TaggableManager') {
+                baseField.throughModel = 'taggit.TaggedItem';
+              }
+            }
+          }
+          model.fields.push(baseField);
+          for (let t = 1; t < chainedTargets.length; t++) {
+            model.fields.push({ ...baseField, name: chainedTargets[t] });
+          }
+          j = endIdx + 1;
+          continue;
+        }
       }
 
       const aliasMatch = fieldAliases.size ? innerLine.match(ALIASED_FIELD_RE) : null;

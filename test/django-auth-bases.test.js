@@ -320,3 +320,20 @@ class User(AbstractUser):
   assert.ok((u.removedFields ?? []).includes('username'));
   assert.ok(!u.fields.some((f) => f.name === 'username'));
 });
+
+test('a chained aliased cast declares every target', () => {
+  // `cast` is a field class imported as an alias, so a chained assignment
+  // declares each target as that type; no target may be dropped.
+  const u = user(`from django.db.models import CharField as cast
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username = first_name = cast("Display name", None)
+`);
+  assert.ok(u.fields.some((f) => f.name === 'username'));
+  assert.ok(u.fields.some((f) => f.name === 'first_name'));
+  assert.ok(u.fields.every((f) => f.type === 'CharField'));
+  assert.ok(!(u.removedFields ?? []).includes('username'));
+  assert.ok(!(u.removedFields ?? []).includes('first_name'));
+});
