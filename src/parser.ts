@@ -220,7 +220,7 @@ const IMPORT_ALIAS_RE = /^([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)$/;
 // (`username = cast(Any, None)`) stays a removal even when a field class
 // happens to be imported as `cast` elsewhere in the file.
 const CAST_CALLEE_RE =
-  /^(?:[^"'\n#]|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)/;
+  /^(?:[^"'\n#]|"""(?:[\s\S]*?)"""|'''(?:[\s\S]*?)'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)/;
 
 function linesInsideStrings(lines: string[]): Set<number> {
   const inside = new Set<number>();

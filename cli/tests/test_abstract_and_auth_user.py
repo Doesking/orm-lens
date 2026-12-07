@@ -310,6 +310,53 @@ class Outer(AbstractUser):
         self.assertIn("username", [f.name for f in inner.fields])
         self.assertNotIn("username", inner.removed_fields)
 
+    def test_a_triple_quoted_annotation_with_embedded_quote_is_declared(self):
+        # `CharField as cast` imported before the class; a triple-quoted
+        # annotation containing an embedded `"` must not confuse the callee
+        # regex into treating `username` as removed.
+        src = """
+from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, \"\"\"a " b\"\"\"] = cast("Display name", None)
+"""
+        u = parse_models_file("accounts/models.py", src)
+        self.assertIn("username", [f.name for f in u[0].fields])
+        self.assertNotIn("username", u[0].removed_fields)
+
+    def test_a_single_quoted_triple_annotation_is_declared(self):
+        src = """
+from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, '''a ' b'''] = cast("Display name", None)
+"""
+        u = parse_models_file("accounts/models.py", src)
+        self.assertIn("username", [f.name for f in u[0].fields])
+        self.assertNotIn("username", u[0].removed_fields)
+
+    def test_a_triple_quoted_annotation_with_a_hash_is_declared(self):
+        # A `#` inside a triple-quoted annotation string must not be read as a
+        # comment, so the callee is still found and `username` is declared.
+        src = """
+from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, \"\"\"a # b\"\"\"] = cast("Display name", None)
+"""
+        u = parse_models_file("accounts/models.py", src)
+        self.assertIn("username", [f.name for f in u[0].fields])
+        self.assertNotIn("username", u[0].removed_fields)
+
 
 if __name__ == "__main__":
     unittest.main()

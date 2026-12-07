@@ -158,7 +158,7 @@ _IMPORT_ALIAS_RE = re.compile(r"([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)")
 # (``username = cast(Any, None)``) stays a removal even when a field class
 # happens to be imported as ``cast`` elsewhere in the file.
 _CAST_CALLEE_RE = re.compile(
-    r"^(?:[^\"'\n#]|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)"
+    r"^(?:[^\"'\n#]|\"\"\"(?:[\s\S]*?)\"\"\"|'''(?:[\s\S]*?)'''|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')*?=\s*([A-Za-z_]\w*)\s*\([^()]*,\s*None\s*\)"
 )
 
 

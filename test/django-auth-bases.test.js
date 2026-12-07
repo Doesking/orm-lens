@@ -248,3 +248,42 @@ def helper():
 `);
   assert.ok(u.inheritedFields.some((f) => f.name === 'groups'));
 });
+
+test('a triple-quoted annotation string with an embedded quote is still a declared field', () => {
+  const u = user(`from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, """a " b"""] = cast("Display name", None)
+`);
+  assert.ok(u.fields.some((f) => f.name === 'username'));
+  assert.ok(!(u.removedFields ?? []).includes('username'));
+});
+
+test('a single-quoted triple annotation string is still a declared field', () => {
+  const u = user(`from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, '''a ' b'''] = cast("Display name", None)
+`);
+  assert.ok(u.fields.some((f) => f.name === 'username'));
+  assert.ok(!(u.removedFields ?? []).includes('username'));
+});
+
+test('a triple-quoted annotation string containing a hash is still a declared field', () => {
+  const u = user(`from django.db.models import CharField as cast
+from typing import Annotated
+from django.contrib.auth.models import AbstractUser
+
+
+class User(AbstractUser):
+    username: Annotated[str, """a # b"""] = cast("Display name", None)
+`);
+  assert.ok(u.fields.some((f) => f.name === 'username'));
+  assert.ok(!(u.removedFields ?? []).includes('username'));
+});
